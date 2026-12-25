@@ -7,10 +7,16 @@ use eframe::egui::{
 };
 use rust_media::dsp::VisualizerSnapshot;
 use rust_media::engine::MediaEngine;
+use rust_media::installer::{
+    install_windows_app, is_installed_in_windows, open_windows_default_apps_settings,
+    uninstall_windows_app,
+};
 use rust_media::tools::{format_duration, inspect_media};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+const EMBEDDED_ICO: &[u8] = include_bytes!("../../assets/rusty-player.ico");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VectorIcon {
@@ -64,6 +70,9 @@ struct RustyPlayerApp {
     scrub_value: f64,
     is_scrubbing: bool,
 
+    // Whether the exe is already registered as a Windows App
+    is_windows_installed: bool,
+
     // Brief status feedback
     toast: Option<(String, Instant)>,
 }
@@ -89,6 +98,7 @@ impl RustyPlayerApp {
             last_pointer_pos: None,
             scrub_value: 0.0,
             is_scrubbing: false,
+            is_windows_installed: is_installed_in_windows(),
             toast: None,
         };
 
@@ -1206,22 +1216,70 @@ impl eframe::App for RustyPlayerApp {
                                 .color(Color32::from_rgba_unmultiplied(210, 218, 236, 185)),
                             );
                             ui.add_space(22.0);
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("Open File")
-                                            .size(14.0)
-                                            .strong()
-                                            .color(Color32::WHITE),
+                            ui.horizontal(|ui| {
+                                let total_btn_w = if cfg!(windows) { 314.0 } else { 148.0 };
+                                let pad = ((ui.available_width() - total_btn_w) * 0.5).max(0.0);
+                                ui.add_space(pad);
+
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Open File")
+                                                .size(14.0)
+                                                .strong()
+                                                .color(Color32::WHITE),
+                                        )
+                                        .fill(Color32::from_rgb(238, 100, 48))
+                                        .min_size(Vec2::new(148.0, 38.0))
+                                        .rounding(Rounding::same(10.0)),
                                     )
-                                    .fill(Color32::from_rgb(238, 100, 48))
-                                    .min_size(Vec2::new(148.0, 38.0))
-                                    .rounding(Rounding::same(10.0)),
-                                )
-                                .clicked()
-                            {
-                                self.open_files_dialog();
-                            }
+                                    .clicked()
+                                {
+                                    self.open_files_dialog();
+                                }
+
+                                #[cfg(windows)]
+                                {
+                                    ui.add_space(10.0);
+                                    let btn_label = if self.is_windows_installed {
+                                        "Set Default App"
+                                    } else {
+                                        "Install to Windows"
+                                    };
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new(btn_label)
+                                                    .size(13.5)
+                                                    .strong()
+                                                    .color(Color32::WHITE),
+                                            )
+                                            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 24))
+                                            .min_size(Vec2::new(156.0, 38.0))
+                                            .rounding(Rounding::same(10.0)),
+                                        )
+                                        .on_hover_text(
+                                            "Install Rusty Player as a Windows app & open Default Apps",
+                                        )
+                                        .clicked()
+                                    {
+                                        if self.is_windows_installed {
+                                            open_windows_default_apps_settings();
+                                        } else {
+                                            match install_windows_app(None, None, EMBEDDED_ICO, true) {
+                                                Ok(_) => {
+                                                    self.is_windows_installed = true;
+                                                    open_windows_default_apps_settings();
+                                                    self.show_toast("Installed to Windows! Select Rusty Player in Default Apps.");
+                                                }
+                                                Err(e) => {
+                                                    self.show_toast(format!("Install error: {}", e));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            });
                         });
                     });
                 } else if has_video {
@@ -1668,6 +1726,20 @@ fn build_app_icon() -> egui::IconData {
 
 fn main() -> eframe::Result<()> {
     let _ = env_logger::try_init();
+
+    // Handle native Windows self-install & self-uninstall flags right inside rusty-player.exe
+    let raw_args: Vec<String> = env::args().skip(1).collect();
+    if raw_args.iter().any(|a| a == "--install") {
+        if install_windows_app(None, None, EMBEDDED_ICO, true).is_ok() {
+            open_windows_default_apps_settings();
+        }
+        return Ok(());
+    }
+    if raw_args.iter().any(|a| a == "--uninstall") {
+        let _ = uninstall_windows_app();
+        return Ok(());
+    }
+
     let initial_files: Vec<PathBuf> = env::args_os()
         .skip(1)
         .map(PathBuf::from)

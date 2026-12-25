@@ -42,14 +42,27 @@ A **fast, lightweight, Windows-Player-style media player built in Rust** — fea
 
 ---
 
-## Build & Install
+## Install on Windows
+
+### Option 1 — One-Click Windows Installer (Recommended)
+Download **`RustyPlayer-Setup.exe`** from [GitHub Releases](https://github.com/zd10123334/rusty-player/releases/latest) and double-click it!
+- Installs directly into `%LOCALAPPDATA%\Programs\RustyPlayer` (no admin required)
+- Registers **Rusty Player** in **Windows Settings → Apps → Default Apps**, **Open with…**, **Installed Apps** (with built-in uninstaller), Start Menu, and Desktop
+
+### Option 2 — Direct Self-Installing `rusty-player.exe`
+Even standalone `rusty-player.exe` can install itself to Windows:
+- Click **"Install to Windows"** right on the home screen (or **"Set Default App"** once installed)
+- Or run `rusty-player.exe --install` / `rusty-player.exe --uninstall`
+
+### Build from Source
 
 ```bash
-# Build release binaries
-cargo build --release
+# 1. Build rusty-player.exe and rusty-media.exe
+cargo build --release --bin rusty-player --bin rusty-media
 
-# Install as a registered Windows App (appears in Settings -> Default Apps, Open With, Installed Apps & Start Menu)
-powershell -ExecutionPolicy Bypass -File .\install-windows-app.ps1
+# 2. Build standalone RustyPlayer-Setup.exe with rusty-player.exe embedded inside
+$env:RUSTY_EMBED_PLAYER_EXE = "$PWD\target\release\rusty-player.exe"
+cargo build --release --bin RustyPlayer-Setup
 ```
 
 ## License

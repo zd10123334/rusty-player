@@ -11,6 +11,7 @@ pub mod audioformat;
 pub mod container;
 pub mod dsp;
 pub mod engine;
+pub mod installer;
 pub mod pixelformat;
 pub mod playback;
 pub mod streaming;
