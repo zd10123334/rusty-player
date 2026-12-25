@@ -125,12 +125,12 @@ Download either package from **[Releases](https://github.com/zd10123334/rusty-pl
 
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./rusty-player_1.3.0_amd64.deb
+  sudo apt install ./rusty-player_1.0.0_amd64.deb
   ```
 - **Any Linux Distro (`.tar.gz` — Arch, Fedora, openSUSE, etc.):**
   ```bash
-  tar -xzf rusty-player-1.3.0-linux-x86_64.tar.gz
-  cd rusty-player-1.3.0-linux-x86_64
+  tar -xzf rusty-player-1.0.0-linux-x86_64.tar.gz
+  cd rusty-player-1.0.0-linux-x86_64
   ./install.sh
   ```
 
@@ -193,7 +193,7 @@ rusty-media play movie.mkv
 | Document | Contents |
 | --- | --- |
 | [Architecture Overview](docs/ARCHITECTURE.md) | Layer-by-layer Rust internals, DSP soft-clipping math, Auto-PiP lifecycle & HKCU registration |
-| [Changelog](CHANGELOG.md) | Complete version history (`v1.0.0` → `v1.3.0`) |
+| [Changelog](CHANGELOG.md) | Release history (`v1.0.0`) |
 | [Contributing & Issues](https://github.com/zd10123334/rusty-player/issues) | Bug reports, feature requests, and pull requests |
 
 ---

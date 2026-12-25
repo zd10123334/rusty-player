@@ -2,36 +2,16 @@
 
 All notable changes to **Rusty Player** are documented in this file.
 
-## [v1.3.0] — 2026-12-25
+## [v1.0.0] — 2026-12-25 (Initial Release)
 
-### Added
-- **Standalone Windows Setup Wizard (`RustyPlayer-Setup.exe`)**: Single self-contained `.exe` embedding `rusty-player.exe` and `rusty-player.ico` with zero external script dependencies and no Administrator/UAC required.
-- **Post-Install Default App Prompt**: Dedicated *"Make Rusty Player your default app?"* page right after setup completes (*Yes, Make Default App* / *Skip*).
-- **Self-Installing `rusty-player.exe`**: Built-in **"Install to Windows"** / **"Set Default App"** home screen button plus `--install` and `--uninstall` flags.
-- **Circular 10-Second Skip Controls**: Updated both skip buttons and `←` / `→` keys to jump `10s` backward/forward with crisp circular `10` vector arrow icons and `-10s` / `+10s` toast feedback.
-- **Documentation & Localization**: Multi-language READMEs (English, العربية, 简体中文, 日本語, Español, Français, Deutsch, Русский), SVG Architecture overview, real app screenshots, and community templates.
+First official cross-platform release of **Rusty Player** for **Windows** and **Linux (`x86_64`)**.
 
-## [v1.2.1] — 2026-12-25
-
-### Added
-- **Custom Windows 11 Fluent App Icon**: 4× supersampled midnight-indigo-to-ember squircle icon with subtle Rust gear-ring halo and glowing molten-orange play triangle (`assets/icon.png` + multi-resolution `assets/rusty-player.ico`).
-- Embedded `.ico` directly into `rusty-player.exe`, live window/taskbar icon, Start Menu, Desktop shortcuts, and Windows Default Apps.
-
-## [v1.2.0] — 2026-12-25
-
-### Added
-- **Custom Vector UI Icons**: Replaced Unicode glyphs with crisp `egui::Painter` vector icons for PiP enter/exit, Play/Pause, Volume/Boost, Repeat, Queue, and Fullscreen.
-- **Windows App & File Association Registration**: Registered 20 video/audio extensions in Windows **Default Apps**, **Open with…**, and **Installed Apps**.
-
-### Fixed
-- Fixed PiP window button clickability and reliable multi-frame restoration of normal window decorations/geometry when returning from PiP mode.
-
-## [v1.1.0] — 2026-12-25
-
-### Changed
-- **Clean Windows-Player Redesign**: Replaced heavy studio panels with a lightweight gradient canvas, auto-hiding floating glass controls over video, a single `0%` – `300%` boostable volume slider with silent soft-clipping limiter, and automatic Always-on-Top PiP when minimizing the window.
-
-## [v1.0.0] — 2026-12-25
-
-### Added
-- Modernized legacy 2015 Servo `rust-media` codebase to Rust 2021 with pure-Rust `symphonia` / `rodio` / `lewton` / `gif` decoders, FFmpeg universal video bridge, real-time FFT visualizer, and `rusty-media` CLI toolkit.
+### Highlights
+- **Fast, Lightweight Rust Desktop Player (`rusty-player`)**: Hardware-accelerated GPU UI (`eframe` / `egui`) over a sleek midnight-indigo-to-ember gradient background with zero Electron, .NET, or WebView2 overhead.
+- **Floating Glass Controls Over Video**: Semi-transparent rounded dock that auto-hides while watching, featuring crisp custom vector icons, circular **10s** back/forward skip buttons, playback speed (`0.5x` – `2.0x`), repeat, queue, and fullscreen.
+- **0% – 300% Audio Booster Slider**: Drag the volume slider seamlessly past `100%` up to `300%` with a transparent `tanh` soft-clipping limiter running silently to prevent clipping and distortion.
+- **Automatic Picture-in-Picture (PiP) on Minimize**: Minimizing the window while playing automatically pops into a borderless, Always-on-Top mini-player in the bottom-right corner with dedicated **Back** / close controls.
+- **Real-Time Audio Visualizer**: 32-band Hann-windowed FFT spectrum visualizer when playing audio files (`MP3`, `FLAC`, `WAV`, `Ogg`, `Opus`, `AAC`, `M4A`, `AIFF`).
+- **One-Click Windows Setup (`RustyPlayer-Setup.exe`)**: Self-contained installer (no admin required) with custom Fluent icon, HKCU Default Apps & Open With registration, and a dedicated post-install *"Make Rusty Player your default app?"* prompt.
+- **Linux Packages (`.deb` & `.tar.gz`)**: Native Debian/Ubuntu `.deb` installer and portable `.tar.gz` bundle with `.desktop` launcher and `install.sh`.
+- **CLI Media Toolkit (`rusty-media`)**: Terminal commands for `inspect`, `screenshot`, `convert` (trim / extract audio / offline audio boost), and `play`.
