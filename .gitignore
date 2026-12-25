@@ -1,0 +1,10 @@
+# Rust build outputs
+/target/
+**/target/
+
+# Editor & OS temporary files
+*.swp
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

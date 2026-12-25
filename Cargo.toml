@@ -1,0 +1,59 @@
+[package]
+name = "rusty-player"
+version = "1.0.0"
+edition = "2021"
+authors = ["The Servo Project Developers", "Zaid"]
+description = "Modern cross-platform Rust media framework, desktop media player (Audio Booster, PiP, Visualizer), and CLI media toolkit."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["media", "player", "video", "audio", "ffmpeg"]
+categories = ["multimedia", "multimedia::video", "multimedia::audio", "gui"]
+
+[lib]
+name = "rust_media"
+path = "lib.rs"
+
+[[bin]]
+name = "rusty-player"
+path = "src/bin/rusty_player.rs"
+
+[[bin]]
+name = "rusty-media"
+path = "src/bin/rusty_media_cli.rs"
+
+[dependencies]
+# Core media codecs & containers (pure Rust + cross-platform)
+symphonia = { version = "0.5.4", features = ["all"] }
+gif = "0.13"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+lewton = "0.10.2"
+ogg = "0.9"
+byteorder = "1.5"
+libc = "0.2"
+
+# Audio output & DSP
+rodio = { version = "0.19", default-features = false, features = ["symphonia-all"] }
+cpal = "0.15"
+rustfft = "6.2"
+
+# Modern Desktop GUI (Hardware-accelerated, PiP / Always-on-top, Drag & Drop)
+eframe = { version = "0.29", default-features = true }
+egui = "0.29"
+rfd = "0.15"
+
+# CLI & Serialization
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+anyhow = "1.0"
+thiserror = "1.0"
+crossbeam-channel = "0.5"
+parking_lot = "0.12"
+log = "0.4"
+env_logger = "0.11"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+hound = "3.5"
