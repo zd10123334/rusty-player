@@ -11,15 +11,20 @@ use rust_media::installer::{
 use std::path::PathBuf;
 use std::process::Command;
 
-const EMBEDDED_PLAYER_EXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_rusty_player.bin"));
+const EMBEDDED_PLAYER_EXE: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/embedded_rusty_player.bin"));
 const EMBEDDED_ICO: &[u8] = include_bytes!("../../assets/rusty-player.ico");
 const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
 const EMBEDDED_ICON_64: &[u8] = include_bytes!("../../assets/icon_64.png");
 
 #[derive(PartialEq, Eq)]
 enum SetupStage {
+    /// Step 1: Ready to install
     Ready,
-    Installed(PathBuf),
+    /// Step 2 (after install): "Make Rusty Player your default app?" page
+    AskDefaultApp(PathBuf),
+    /// Step 3: Final completion page
+    Finished(PathBuf),
     Uninstalled,
     Error(String),
 }
@@ -27,7 +32,6 @@ enum SetupStage {
 struct RustySetupApp {
     stage: SetupStage,
     create_desktop_shortcut: bool,
-    open_default_apps_after: bool,
     launch_after_install: bool,
     logo_texture: Option<TextureHandle>,
 }
@@ -43,7 +47,9 @@ impl RustySetupApp {
         let logo_texture = image::load_from_memory(EMBEDDED_ICON_PNG)
             .ok()
             .map(|img| {
-                let rgba = img.resize(128, 128, image::imageops::FilterType::Lanczos3).to_rgba8();
+                let rgba = img
+                    .resize(128, 128, image::imageops::FilterType::Lanczos3)
+                    .to_rgba8();
                 let (w, h) = rgba.dimensions();
                 cc.egui_ctx.load_texture(
                     "setup_logo",
@@ -55,14 +61,12 @@ impl RustySetupApp {
         Self {
             stage: SetupStage::Ready,
             create_desktop_shortcut: true,
-            open_default_apps_after: true,
             launch_after_install: true,
             logo_texture,
         }
     }
 
     fn run_install(&mut self) {
-        // Stop any running rusty-player.exe so replacing it succeeds cleanly
         #[cfg(windows)]
         {
             let mut kill = Command::new("taskkill.exe");
@@ -76,7 +80,6 @@ impl RustySetupApp {
             None
         };
 
-        // Fallback to sibling rusty-player.exe if Setup wasn't built with embedded payload
         let sibling_exe = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|d| d.join("rusty-player.exe")))
@@ -89,10 +92,8 @@ impl RustySetupApp {
             self.create_desktop_shortcut,
         ) {
             Ok(installed_exe) => {
-                if self.open_default_apps_after {
-                    open_windows_default_apps_settings();
-                }
-                self.stage = SetupStage::Installed(installed_exe);
+                // Move directly to the dedicated "Make it a default app?" page without auto-opening Settings
+                self.stage = SetupStage::AskDefaultApp(installed_exe);
             }
             Err(e) => {
                 self.stage = SetupStage::Error(e.to_string());
@@ -109,7 +110,7 @@ impl eframe::App for RustySetupApp {
                 let rect = ui.available_rect_before_wrap();
                 let painter = ui.painter_at(rect);
 
-                // Matching midnight-indigo -> deep-ember gradient background
+                // Midnight-indigo -> deep-ember gradient background
                 let mut mesh = Mesh::default();
                 mesh.colored_vertex(rect.left_top(), Color32::from_rgb(12, 16, 28));
                 mesh.colored_vertex(rect.right_top(), Color32::from_rgb(24, 18, 38));
@@ -150,7 +151,7 @@ impl eframe::App for RustySetupApp {
                                 Color32::from_rgba_unmultiplied(255, 255, 255, 24),
                             ))
                             .rounding(Rounding::same(12.0))
-                            .inner_margin(egui::Margin::same(16.0))
+                            .inner_margin(egui::Margin::same(18.0))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
 
@@ -172,22 +173,18 @@ impl eframe::App for RustySetupApp {
                                                 .size(11.5)
                                                 .color(Color32::from_rgb(230, 236, 248)),
                                         );
-                                        ui.add_space(10.0);
+                                        ui.add_space(12.0);
 
                                         ui.checkbox(
                                             &mut self.create_desktop_shortcut,
                                             "Create Desktop & Start Menu shortcuts",
                                         );
                                         ui.checkbox(
-                                            &mut self.open_default_apps_after,
-                                            "Open Windows Default Apps settings after install",
-                                        );
-                                        ui.checkbox(
                                             &mut self.launch_after_install,
-                                            "Launch Rusty Player when finished",
+                                            "Launch Rusty Player when setup finishes",
                                         );
 
-                                        ui.add_space(14.0);
+                                        ui.add_space(18.0);
                                         ui.horizontal(|ui| {
                                             if ui
                                                 .add(
@@ -225,23 +222,90 @@ impl eframe::App for RustySetupApp {
                                             );
                                         });
                                     }
-                                    SetupStage::Installed(exe_path) => {
+
+                                    // Dedicated page right after setup finishes!
+                                    SetupStage::AskDefaultApp(exe_path) => {
                                         let exe_clone = exe_path.clone();
                                         ui.label(
-                                            RichText::new("✔ Rusty Player is installed!")
-                                                .size(15.0)
+                                            RichText::new("Make Rusty Player your default app?")
+                                                .size(16.0)
+                                                .strong()
+                                                .color(Color32::WHITE),
+                                        );
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            RichText::new(
+                                                "Rusty Player has been installed! Would you like to set it as your default player for videos and music (MP4, MKV, WebM, MP3, FLAC, and more)?",
+                                            )
+                                            .size(12.0)
+                                            .color(Color32::from_rgb(205, 214, 232)),
+                                        );
+                                        ui.add_space(18.0);
+
+                                        ui.horizontal(|ui| {
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("Yes, Make Default App")
+                                                            .size(13.5)
+                                                            .strong()
+                                                            .color(Color32::WHITE),
+                                                    )
+                                                    .fill(Color32::from_rgb(238, 100, 48))
+                                                    .min_size(Vec2::new(186.0, 38.0))
+                                                    .rounding(Rounding::same(9.0)),
+                                                )
+                                                .clicked()
+                                            {
+                                                open_windows_default_apps_settings();
+                                                self.stage = SetupStage::Finished(exe_clone.clone());
+                                            }
+
+                                            ui.add_space(8.0);
+
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("Skip / Not Now")
+                                                            .size(13.0)
+                                                            .color(Color32::WHITE),
+                                                    )
+                                                    .fill(Color32::from_rgba_unmultiplied(
+                                                        255, 255, 255, 24,
+                                                    ))
+                                                    .min_size(Vec2::new(130.0, 38.0))
+                                                    .rounding(Rounding::same(9.0)),
+                                                )
+                                                .clicked()
+                                            {
+                                                if self.launch_after_install {
+                                                    let _ = Command::new(&exe_clone).spawn();
+                                                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                                                } else {
+                                                    self.stage =
+                                                        SetupStage::Finished(exe_clone.clone());
+                                                }
+                                            }
+                                        });
+                                    }
+
+                                    SetupStage::Finished(exe_path) => {
+                                        let exe_clone = exe_path.clone();
+                                        ui.label(
+                                            RichText::new("Setup Complete!")
+                                                .size(16.0)
                                                 .strong()
                                                 .color(Color32::from_rgb(100, 230, 155)),
                                         );
                                         ui.add_space(6.0);
                                         ui.label(
                                             RichText::new(
-                                                "Registered in Windows Default Apps, Open With, Start Menu, and Installed Apps.",
+                                                "Rusty Player is ready to use from your Start Menu, Desktop, or by clicking any media file.",
                                             )
                                             .size(12.0)
                                             .color(Color32::from_rgb(215, 222, 238)),
                                         );
-                                        ui.add_space(14.0);
+                                        ui.add_space(16.0);
                                         ui.horizontal(|ui| {
                                             if ui
                                                 .add(
@@ -251,7 +315,7 @@ impl eframe::App for RustySetupApp {
                                                             .color(Color32::WHITE),
                                                     )
                                                     .fill(Color32::from_rgb(238, 100, 48))
-                                                    .min_size(Vec2::new(165.0, 36.0))
+                                                    .min_size(Vec2::new(175.0, 36.0))
                                                     .rounding(Rounding::same(9.0)),
                                                 )
                                                 .clicked()
@@ -260,18 +324,21 @@ impl eframe::App for RustySetupApp {
                                                 ctx.send_viewport_cmd(ViewportCommand::Close);
                                             }
 
+                                            ui.add_space(8.0);
+
                                             if ui
                                                 .add(
-                                                    egui::Button::new("Set as Default App")
-                                                        .min_size(Vec2::new(130.0, 36.0))
+                                                    egui::Button::new("Finish")
+                                                        .min_size(Vec2::new(90.0, 36.0))
                                                         .rounding(Rounding::same(9.0)),
                                                 )
                                                 .clicked()
                                             {
-                                                open_windows_default_apps_settings();
+                                                ctx.send_viewport_cmd(ViewportCommand::Close);
                                             }
                                         });
                                     }
+
                                     SetupStage::Uninstalled => {
                                         ui.label(
                                             RichText::new("Rusty Player has been uninstalled.")
@@ -284,6 +351,7 @@ impl eframe::App for RustySetupApp {
                                             ctx.send_viewport_cmd(ViewportCommand::Close);
                                         }
                                     }
+
                                     SetupStage::Error(err) => {
                                         ui.label(
                                             RichText::new(format!("Installation error: {}", err))
@@ -314,7 +382,6 @@ fn load_setup_icon() -> egui::IconData {
 }
 
 fn main() -> eframe::Result<()> {
-    // Support silent CLI install: `RustyPlayer-Setup.exe --silent`
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--silent" || a == "/S") {
         let payload = if EMBEDDED_PLAYER_EXE.len() > 1024 {
@@ -332,7 +399,7 @@ fn main() -> eframe::Result<()> {
 
     let viewport = egui::ViewportBuilder::default()
         .with_title("Rusty Player Setup")
-        .with_inner_size([460.0, 380.0])
+        .with_inner_size([460.0, 385.0])
         .with_resizable(false)
         .with_icon(load_setup_icon());
 

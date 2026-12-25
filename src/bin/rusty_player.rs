@@ -1730,9 +1730,7 @@ fn main() -> eframe::Result<()> {
     // Handle native Windows self-install & self-uninstall flags right inside rusty-player.exe
     let raw_args: Vec<String> = env::args().skip(1).collect();
     if raw_args.iter().any(|a| a == "--install") {
-        if install_windows_app(None, None, EMBEDDED_ICO, true).is_ok() {
-            open_windows_default_apps_settings();
-        }
+        let _ = install_windows_app(None, None, EMBEDDED_ICO, true);
         return Ok(());
     }
     if raw_args.iter().any(|a| a == "--uninstall") {
