@@ -17,6 +17,7 @@ pub mod playback;
 pub mod streaming;
 pub mod timing;
 pub mod tools;
+pub mod updater;
 pub mod videodecoder;
 
 pub mod codecs {

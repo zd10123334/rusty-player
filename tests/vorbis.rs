@@ -125,3 +125,13 @@ fn test_media_inspector() {
     assert!(meta.has_audio);
     assert!(meta.duration_secs > 0.1);
 }
+
+#[test]
+fn test_updater_semver_comparison() {
+    use rust_media::updater::{is_newer_version, parse_semver};
+    assert_eq!(parse_semver("v1.0.1"), (1, 0, 1));
+    assert!(is_newer_version("1.0.1", "1.0.0"));
+    assert!(is_newer_version("v2.0.0", "1.9.9"));
+    assert!(!is_newer_version("1.0.0", "1.0.0"));
+    assert!(!is_newer_version("0.9.9", "1.0.0"));
+}

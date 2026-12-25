@@ -1,4 +1,4 @@
-name: Release Linux (x86_64)
+name: Auto Release (Windows & Linux)
 
 on:
   push:
@@ -7,14 +7,61 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build & publish Linux binaries for (e.g. v1.0.0)"
+        description: "Release tag to build & publish (e.g. v1.0.1)"
         required: true
-        default: "v1.0.0"
+        default: "v1.0.1"
 
 permissions:
   contents: write
 
 jobs:
+  build-windows:
+    name: Build & Package Windows x86_64 (.exe + Setup)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Run tests
+        run: cargo test
+
+      - name: Build rusty-player.exe & rusty-media.exe
+        run: cargo build --release --bin rusty-player --bin rusty-media
+
+      - name: Build standalone RustyPlayer-Setup.exe (with embedded player)
+        shell: pwsh
+        run: |
+          $env:RUSTY_EMBED_PLAYER_EXE = (Resolve-Path "target\release\rusty-player.exe").Path
+          cargo build --release --bin RustyPlayer-Setup
+
+      - name: Upload Windows assets to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Rusty Player $tag — Windows & Linux" --generate-notes
+          }
+          gh release upload $tag `
+            "target\release\RustyPlayer-Setup.exe" `
+            "target\release\rusty-player.exe" `
+            "target\release\rusty-media.exe" `
+            --clobber
+
   build-linux:
     name: Build & Package Linux x86_64 (.tar.gz + .deb)
     runs-on: ubuntu-22.04
@@ -100,7 +147,7 @@ jobs:
           Description: Fast, lightweight Rust media player with floating controls, 300% audio booster & PiP
            Rusty Player is a modern GPU-accelerated desktop media player written in Rust.
            Features a sleek gradient UI, auto-hiding floating glass controls, 10s skip icons,
-           a 0-300% boostable volume slider with soft-clipping limiter, and PiP support.
+           a 0-300% boostable volume slider with soft-clipping limiter, PiP, and auto-updater.
           EOF
 
           dpkg-deb --build --root-owner-group "${DEB_ROOT}" "dist/rusty-player_${VER}_amd64.deb"
@@ -114,7 +161,7 @@ jobs:
           if ! gh release view "${TAG}" >/dev/null 2>&1; then
             gh release create "${TAG}" \
               --title "Rusty Player ${TAG} — Windows & Linux" \
-              --notes "Cross-platform release of **Rusty Player ${TAG}** for Windows (\`RustyPlayer-Setup.exe\`, \`rusty-player.exe\`) and Linux x86_64 (\`.deb\` & \`.tar.gz\`)."
+              --generate-notes
           fi
           gh release upload "${TAG}" \
             "dist/rusty-player-${VER}-linux-x86_64.tar.gz" \

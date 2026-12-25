@@ -43,6 +43,7 @@
 - Volume boost from `0%` to `300%`, with soft clipping to reduce distortion
 - Automatic borderless, always-on-top PiP mode when minimizing
 - Real-time 32-band FFT visualizer for audio
+- Built-in automatic update checker and one-click updater via GitHub Releases
 - Native Windows installer and user-level Linux desktop integration
 - `rusty-media` CLI for inspection, frame capture, conversion, and playback
 

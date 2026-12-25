@@ -2,6 +2,15 @@
 
 All notable changes to **Rusty Player** are documented in this file.
 
+## [v1.0.1] — 2026-12-25
+
+### Added
+- **Built-in Automatic Updater (`updater.rs`)**: Automatically checks GitHub Releases on launch; whenever a newer version is released, shows a clean in-app **"New version vX.Y.Z available · Update Now"** banner that downloads, silently updates, and relaunches Rusty Player automatically (Windows & Linux).
+
+### Fixed
+- **Auto Picture-in-Picture (PiP) on Minimize**: Added a native Win32 `IsIconic` minimize watchdog so minimizing the window while playing media immediately triggers borderless Always-on-Top PiP even when Windows pauses GUI repaints on minimized windows.
+- **Blocked PiP Aero Snap Maximize**: Locked PiP window size (`MinInnerSize == MaxInnerSize`), disabled `Resizable`/`WS_MAXIMIZEBOX`/`WS_THICKFRAME`, and added an active maximize guard so dragging the PiP window to the top edge of the screen can never expand or fill the screen.
+
 ## [v1.0.0] — 2026-12-25 (Initial Release)
 
 First official cross-platform release of **Rusty Player** for **Windows** and **Linux (`x86_64`)**.

@@ -12,11 +12,140 @@ use rust_media::installer::{
     uninstall_windows_app,
 };
 use rust_media::tools::{format_duration, inspect_media};
+use rust_media::updater::{check_for_update, download_and_apply_update, UpdateInfo};
 use std::env;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::{Duration, Instant};
 
 const EMBEDDED_ICO: &[u8] = include_bytes!("../../assets/rusty-player.ico");
+const PIP_WIDTH: f32 = 430.0;
+const PIP_HEIGHT: f32 = 242.0;
+
+#[cfg(windows)]
+mod win32_pip {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    type HWND = *mut c_void;
+    type BOOL = i32;
+    type LPARAM = isize;
+
+    const GWL_STYLE: i32 = -16;
+    const WS_MAXIMIZEBOX: isize = 0x0001_0000;
+    const WS_THICKFRAME: isize = 0x0004_0000;
+    const SW_RESTORE: i32 = 9;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(cb: extern "system" fn(HWND, LPARAM) -> BOOL, lparam: LPARAM) -> BOOL;
+        fn GetWindowThreadProcessId(hwnd: HWND, pid: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: HWND) -> BOOL;
+        fn IsIconic(hwnd: HWND) -> BOOL;
+        fn IsZoomed(hwnd: HWND) -> BOOL;
+        fn ShowWindow(hwnd: HWND, cmd: i32) -> BOOL;
+        fn GetWindowLongPtrW(hwnd: HWND, index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: HWND, index: i32, new_long: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: HWND,
+            insert_after: HWND,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> BOOL;
+    }
+
+    struct FindData {
+        pid: u32,
+        found: HWND,
+    }
+
+    extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        unsafe {
+            let data = &mut *(lparam as *mut FindData);
+            let mut win_pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut win_pid);
+            if win_pid == data.pid && IsWindowVisible(hwnd) != 0 {
+                data.found = hwnd;
+                return 0;
+            }
+            1
+        }
+    }
+
+    pub fn find_main_hwnd() -> Option<HWND> {
+        let mut data = FindData {
+            pid: std::process::id(),
+            found: ptr::null_mut(),
+        };
+        unsafe {
+            EnumWindows(enum_cb, (&mut data as *mut FindData) as LPARAM);
+        }
+        if data.found.is_null() {
+            None
+        } else {
+            Some(data.found)
+        }
+    }
+
+    pub fn is_minimized() -> bool {
+        let Some(hwnd) = find_main_hwnd() else {
+            return false;
+        };
+        unsafe { IsIconic(hwnd) != 0 }
+    }
+
+    pub fn is_maximized() -> bool {
+        let Some(hwnd) = find_main_hwnd() else {
+            return false;
+        };
+        unsafe { IsZoomed(hwnd) != 0 }
+    }
+
+    pub fn restore_window() {
+        if let Some(hwnd) = find_main_hwnd() {
+            unsafe {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+        }
+    }
+
+    /// Removes WS_MAXIMIZEBOX & WS_THICKFRAME in PiP mode so Windows Aero Snap (dragging
+    /// the PiP window to the top edge of the screen) can NEVER maximize/fill the screen!
+    pub fn set_snap_maximize_allowed(allowed: bool) {
+        if let Some(hwnd) = find_main_hwnd() {
+            unsafe {
+                let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                let new_style = if allowed {
+                    style | WS_MAXIMIZEBOX | WS_THICKFRAME
+                } else {
+                    style & !(WS_MAXIMIZEBOX | WS_THICKFRAME)
+                };
+                if new_style != style {
+                    SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
+                    SetWindowPos(
+                        hwnd,
+                        ptr::null_mut(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+                    );
+                }
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VectorIcon {
@@ -73,6 +202,15 @@ struct RustyPlayerApp {
     // Whether the exe is already registered as a Windows App
     is_windows_installed: bool,
 
+    // Background GitHub Releases auto-updater state
+    available_update: Option<UpdateInfo>,
+    update_rx: Option<crossbeam_channel::Receiver<Option<UpdateInfo>>>,
+    update_status_rx: Option<crossbeam_channel::Receiver<Result<bool, String>>>,
+    update_in_progress: bool,
+    update_dismissed: bool,
+    minimize_watchdog_flag: Arc<AtomicBool>,
+    has_media_loaded_flag: Arc<AtomicBool>,
+
     // Brief status feedback
     toast: Option<(String, Instant)>,
 }
@@ -80,6 +218,33 @@ struct RustyPlayerApp {
 impl RustyPlayerApp {
     fn new(cc: &eframe::CreationContext<'_>, initial_files: Vec<PathBuf>) -> Self {
         configure_windows11_theme(&cc.egui_ctx);
+
+        // Background non-blocking check for newer GitHub releases
+        let (upd_tx, upd_rx) = crossbeam_channel::bounded(1);
+        std::thread::spawn(move || {
+            let res = check_for_update().ok().flatten();
+            let _ = upd_tx.send(res);
+        });
+
+        // Background minimize watchdog: on Windows, winit stops pumping repaint frames while
+        // the window is minimized (IsIconic), so this lightweight 120ms thread watches IsIconic
+        // and immediately restores + wakes egui to trigger Auto-PiP!
+        let minimize_flag = Arc::new(AtomicBool::new(false));
+        let has_media_flag = Arc::new(AtomicBool::new(false));
+        #[cfg(windows)]
+        {
+            let flag_clone = Arc::clone(&minimize_flag);
+            let media_clone = Arc::clone(&has_media_flag);
+            let ctx_clone = cc.egui_ctx.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(120));
+                if media_clone.load(Ordering::Relaxed) && win32_pip::is_minimized() {
+                    flag_clone.store(true, Ordering::SeqCst);
+                    win32_pip::restore_window();
+                    ctx_clone.request_repaint();
+                }
+            });
+        }
 
         let mut app = Self {
             engine: MediaEngine::new(),
@@ -99,6 +264,13 @@ impl RustyPlayerApp {
             scrub_value: 0.0,
             is_scrubbing: false,
             is_windows_installed: is_installed_in_windows(),
+            available_update: None,
+            update_rx: Some(upd_rx),
+            update_status_rx: None,
+            update_in_progress: false,
+            update_dismissed: false,
+            minimize_watchdog_flag: minimize_flag,
+            has_media_loaded_flag: has_media_flag,
             toast: None,
         };
 
@@ -237,14 +409,25 @@ impl RustyPlayerApp {
         self.pip_transition_cooldown = Some(Instant::now());
         self.pending_pip_restore_frames = 0;
 
-        let pip_size = Vec2::new(430.0, 242.0);
+        let pip_size = Vec2::new(PIP_WIDTH, PIP_HEIGHT);
         let monitor_size = ctx.input(|i| i.viewport().monitor_size);
 
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+        ctx.send_viewport_cmd(ViewportCommand::EnableButtons {
+            close: true,
+            minimized: false,
+            maximize: false,
+        });
+        ctx.send_viewport_cmd(ViewportCommand::Resizable(false));
+        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(pip_size));
+        ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(pip_size));
         ctx.send_viewport_cmd(ViewportCommand::Decorations(false));
         ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(pip_size));
+        #[cfg(windows)]
+        win32_pip::set_snap_maximize_allowed(false);
         if let Some(mon) = monitor_size {
             let x = (mon.x - pip_size.x - 24.0).max(20.0);
             let y = (mon.y - pip_size.y - 72.0).max(20.0);
@@ -260,13 +443,24 @@ impl RustyPlayerApp {
         }
         self.pip_mode = false;
         self.pip_transition_cooldown = Some(Instant::now());
-        // Apply size/position across 2 frames because Windows DWM recalculates frame bounds
+        // Apply size/position across frames because Windows DWM recalculates frame bounds
         // after Decorations(true) is restored on the first frame.
         self.pending_pip_restore_frames = 3;
 
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
         ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
+        ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::new(16000.0, 16000.0)));
+        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::new(320.0, 180.0)));
+        ctx.send_viewport_cmd(ViewportCommand::Resizable(true));
+        ctx.send_viewport_cmd(ViewportCommand::EnableButtons {
+            close: true,
+            minimized: true,
+            maximize: true,
+        });
         ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
+        #[cfg(windows)]
+        win32_pip::set_snap_maximize_allowed(true);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(self.last_normal_size));
         if let Some(pos) = self.last_normal_pos {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
@@ -295,13 +489,16 @@ impl RustyPlayerApp {
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.is_fullscreen));
     }
 
-    /// Detects when the user minimizes the main window while media is loaded/playing,
-    /// and automatically opens the borderless Always-on-Top PiP mini-player.
+    /// 1) Detects when the user minimizes the main window and opens borderless Always-on-Top PiP.
+    /// 2) Actively guards PiP mode against Windows Aero Snap / maximizing when dragged to screen top.
     fn check_auto_pip_on_minimize(&mut self, ctx: &egui::Context) {
         if self.pending_pip_restore_frames > 0 && !self.pip_mode {
             self.pending_pip_restore_frames -= 1;
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
+            ctx.send_viewport_cmd(ViewportCommand::Resizable(true));
             ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
+            #[cfg(windows)]
+            win32_pip::set_snap_maximize_allowed(true);
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(self.last_normal_size));
             if let Some(pos) = self.last_normal_pos {
                 ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
@@ -310,18 +507,170 @@ impl RustyPlayerApp {
             return;
         }
 
-        if self.pip_mode || self.engine.current_path.is_none() {
+        // Guard PiP mode: ensure Windows Aero Snap can never maximize or resize PiP to fill the screen
+        if self.pip_mode {
+            #[cfg(windows)]
+            {
+                win32_pip::set_snap_maximize_allowed(false);
+                if win32_pip::is_maximized() {
+                    win32_pip::restore_window();
+                }
+            }
+            let (is_max, cur_size) = ctx.input(|i| {
+                let vp = i.viewport();
+                (
+                    vp.maximized.unwrap_or(false),
+                    vp.inner_rect.map(|r| r.size()).unwrap_or(Vec2::new(PIP_WIDTH, PIP_HEIGHT)),
+                )
+            });
+            if is_max || cur_size.x > PIP_WIDTH + 40.0 || cur_size.y > PIP_HEIGHT + 40.0 {
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(PIP_WIDTH, PIP_HEIGHT)));
+            }
+            // Clear any stray minimize flag triggered while already in PiP
+            self.minimize_watchdog_flag.store(false, Ordering::SeqCst);
             return;
         }
+
+        let watchdog_triggered = self.minimize_watchdog_flag.swap(false, Ordering::SeqCst);
+        let egui_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        if !watchdog_triggered && !egui_minimized {
+            return;
+        }
+
         if let Some(ts) = self.pip_transition_cooldown {
             if ts.elapsed() < Duration::from_millis(800) {
                 return;
             }
         }
-        let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
-        if is_minimized {
+
+        // Enter PiP automatically whenever media is loaded (playing or paused)
+        if self.engine.current_path.is_some() {
             self.enter_pip(ctx);
         }
+    }
+
+    fn poll_updater(&mut self, ctx: &egui::Context) {
+        if let Some(ref rx) = self.update_rx {
+            if let Ok(maybe_info) = rx.try_recv() {
+                if let Some(info) = maybe_info {
+                    self.show_toast(format!("Update available: v{}", info.latest_version));
+                    self.available_update = Some(info);
+                }
+                self.update_rx = None;
+            }
+        }
+
+        if let Some(ref rx) = self.update_status_rx {
+            if let Ok(result) = rx.try_recv() {
+                self.update_in_progress = false;
+                self.update_status_rx = None;
+                match result {
+                    Ok(true) => {
+                        // Installer is launched in background; close so it can swap the exe & relaunch
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                    }
+                    Ok(false) => {
+                        self.show_toast("Opened GitHub release page");
+                    }
+                    Err(err) => {
+                        self.show_toast(format!("Update failed: {}", err));
+                    }
+                }
+            }
+        }
+    }
+
+    fn start_self_update(&mut self) {
+        if self.update_in_progress {
+            return;
+        }
+        if let Some(info) = self.available_update.clone() {
+            self.update_in_progress = true;
+            self.show_toast(format!("Downloading v{}...", info.latest_version));
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            self.update_status_rx = Some(rx);
+            std::thread::spawn(move || {
+                let res = download_and_apply_update(&info).map_err(|e| e.to_string());
+                let _ = tx.send(res);
+            });
+        }
+    }
+
+    fn render_update_banner(&mut self, ctx: &egui::Context, canvas_rect: Rect) {
+        if self.pip_mode || self.update_dismissed {
+            return;
+        }
+        let Some(ref info) = self.available_update else {
+            return;
+        };
+        let ver = info.latest_version.clone();
+        let banner_w = 340.0_f32.min(canvas_rect.width() - 32.0);
+        let pos = Pos2::new(canvas_rect.center().x - banner_w * 0.5, canvas_rect.top() + 52.0);
+
+        egui::Area::new(egui::Id::new("update_available_banner"))
+            .fixed_pos(pos)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(Color32::from_rgba_unmultiplied(20, 26, 40, 238))
+                    .stroke(Stroke::new(1.2_f32, Color32::from_rgb(238, 100, 48)))
+                    .rounding(Rounding::same(10.0))
+                    .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.set_width(banner_w);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("New version v{} available", ver))
+                                    .size(12.5)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if !self.update_in_progress
+                                        && ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("Later")
+                                                        .size(11.0)
+                                                        .color(Color32::from_rgb(180, 188, 210)),
+                                                )
+                                                .fill(Color32::TRANSPARENT),
+                                            )
+                                            .clicked()
+                                    {
+                                        self.update_dismissed = true;
+                                    }
+
+                                    let btn_lbl = if self.update_in_progress {
+                                        "Updating..."
+                                    } else {
+                                        "Update Now"
+                                    };
+                                    if ui
+                                        .add_enabled(
+                                            !self.update_in_progress,
+                                            egui::Button::new(
+                                                RichText::new(btn_lbl)
+                                                    .size(11.5)
+                                                    .strong()
+                                                    .color(Color32::WHITE),
+                                            )
+                                            .fill(Color32::from_rgb(238, 100, 48))
+                                            .rounding(Rounding::same(6.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.start_self_update();
+                                    }
+                                },
+                            );
+                        });
+                    });
+            });
     }
 
     fn handle_input(&mut self, ctx: &egui::Context) {
@@ -1130,6 +1479,9 @@ impl RustyPlayerApp {
 
 impl eframe::App for RustyPlayerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.has_media_loaded_flag
+            .store(self.engine.current_path.is_some() && !self.pip_mode, Ordering::Relaxed);
+        self.poll_updater(ctx);
         self.check_auto_pip_on_minimize(ctx);
         self.handle_input(ctx);
 
@@ -1344,6 +1696,7 @@ impl eframe::App for RustyPlayerApp {
         self.render_floating_top_bar(ctx, canvas_rect, controls_visible);
         self.render_floating_bottom_controls(ctx, canvas_rect, controls_visible);
         self.render_queue_popup(ctx, canvas_rect);
+        self.render_update_banner(ctx, canvas_rect);
 
         if self.engine.is_playing() {
             ctx.request_repaint_after(Duration::from_millis(16));
