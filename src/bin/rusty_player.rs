@@ -1654,42 +1654,15 @@ fn is_supported_media_file(path: &Path) -> bool {
 }
 
 fn build_app_icon() -> egui::IconData {
-    let size = 64usize;
-    let mut rgba = vec![0u8; size * size * 4];
-    let center = (size as f32 - 1.0) / 2.0;
-    for y in 0..size {
-        for x in 0..size {
-            let idx = (y * size + x) * 4;
-            let dx = x as f32 - center;
-            let dy = y as f32 - center;
-            let dist = (dx * dx + dy * dy).sqrt();
-            if dist <= 29.0 {
-                let in_triangle = x >= 24
-                    && x <= 46
-                    && (y as f32 - center).abs() <= (46.0 - x as f32) * 0.68;
-                if in_triangle {
-                    rgba[idx] = 255;
-                    rgba[idx + 1] = 115;
-                    rgba[idx + 2] = 50;
-                    rgba[idx + 3] = 255;
-                } else if dist >= 26.5 {
-                    rgba[idx] = 238;
-                    rgba[idx + 1] = 100;
-                    rgba[idx + 2] = 48;
-                    rgba[idx + 3] = 255;
-                } else {
-                    rgba[idx] = 18;
-                    rgba[idx + 1] = 22;
-                    rgba[idx + 2] = 36;
-                    rgba[idx + 3] = 255;
-                }
-            }
-        }
-    }
+    let png_bytes = include_bytes!("../../assets/icon_64.png");
+    let img = image::load_from_memory(png_bytes)
+        .expect("Failed to decode embedded app icon")
+        .to_rgba8();
+    let (width, height) = img.dimensions();
     egui::IconData {
-        rgba,
-        width: size as u32,
-        height: size as u32,
+        rgba: img.into_raw(),
+        width,
+        height,
     }
 }
 

@@ -8,6 +8,7 @@ $ErrorActionPreference = "Stop"
 $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\RustyPlayer"
 $GuiExe = Join-Path $InstallDir "rusty-player.exe"
 $CliExe = Join-Path $InstallDir "rusty-media.exe"
+$IconFile = Join-Path $InstallDir "rusty-player.ico"
 $Uninstaller = Join-Path $InstallDir "uninstall.ps1"
 
 # Locate built binaries (prefer cargo bin or target/release)
@@ -35,6 +36,11 @@ Copy-Item -Path $SrcGui -Destination $GuiExe -Force
 if ($SrcCli) {
     Copy-Item -Path $SrcCli -Destination $CliExe -Force
 }
+$SrcIco = Join-Path $PSScriptRoot "assets\rusty-player.ico"
+if (Test-Path $SrcIco) {
+    Copy-Item -Path $SrcIco -Destination $IconFile -Force
+}
+$IconRef = if (Test-Path $IconFile) { $IconFile } else { "`"$GuiExe`",0" }
 
 # Add InstallDir to User PATH
 $userPath = [Environment]::GetEnvironmentVariable("PATH", "User")
@@ -57,7 +63,7 @@ New-Item -Path "HKCU:\Software\Classes\$ProgId" -Force | Out-Null
 Set-ItemProperty -Path "HKCU:\Software\Classes\$ProgId" -Name "(Default)" -Value "Rusty Player Media File"
 Set-ItemProperty -Path "HKCU:\Software\Classes\$ProgId" -Name "FriendlyTypeName" -Value "Rusty Player Media File"
 New-Item -Path "HKCU:\Software\Classes\$ProgId\DefaultIcon" -Force | Out-Null
-Set-ItemProperty -Path "HKCU:\Software\Classes\$ProgId\DefaultIcon" -Name "(Default)" -Value "`"$GuiExe`",0"
+Set-ItemProperty -Path "HKCU:\Software\Classes\$ProgId\DefaultIcon" -Name "(Default)" -Value $IconRef
 New-Item -Path "HKCU:\Software\Classes\$ProgId\shell\open" -Force | Out-Null
 Set-ItemProperty -Path "HKCU:\Software\Classes\$ProgId\shell\open" -Name "FriendlyAppName" -Value "Rusty Player"
 New-Item -Path "HKCU:\Software\Classes\$ProgId\shell\open\command" -Force | Out-Null
@@ -68,7 +74,7 @@ $AppClassKey = "HKCU:\Software\Classes\Applications\rusty-player.exe"
 New-Item -Path $AppClassKey -Force | Out-Null
 Set-ItemProperty -Path $AppClassKey -Name "FriendlyAppName" -Value "Rusty Player"
 New-Item -Path "$AppClassKey\DefaultIcon" -Force | Out-Null
-Set-ItemProperty -Path "$AppClassKey\DefaultIcon" -Name "(Default)" -Value "`"$GuiExe`",0"
+Set-ItemProperty -Path "$AppClassKey\DefaultIcon" -Name "(Default)" -Value $IconRef
 New-Item -Path "$AppClassKey\shell\open\command" -Force | Out-Null
 Set-ItemProperty -Path "$AppClassKey\shell\open\command" -Name "(Default)" -Value "`"$GuiExe`" `"%1`""
 New-Item -Path "$AppClassKey\SupportedTypes" -Force | Out-Null
@@ -77,7 +83,7 @@ New-Item -Path "$AppClassKey\SupportedTypes" -Force | Out-Null
 New-Item -Path $CapKey -Force | Out-Null
 Set-ItemProperty -Path $CapKey -Name "ApplicationName" -Value "Rusty Player"
 Set-ItemProperty -Path $CapKey -Name "ApplicationDescription" -Value "Fast, lightweight Rust media player with floating controls, 300% audio booster, and auto Picture-in-Picture."
-Set-ItemProperty -Path $CapKey -Name "ApplicationIcon" -Value "`"$GuiExe`",0"
+Set-ItemProperty -Path $CapKey -Name "ApplicationIcon" -Value $IconRef
 
 New-Item -Path $AssocKey -Force | Out-Null
 foreach ($ext in $Extensions) {
@@ -119,10 +125,10 @@ Set-Content -Path $Uninstaller -Value $UninstallScriptContent -Encoding UTF8
 $UninstallReg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\RustyPlayer"
 New-Item -Path $UninstallReg -Force | Out-Null
 Set-ItemProperty -Path $UninstallReg -Name "DisplayName" -Value "Rusty Player"
-Set-ItemProperty -Path $UninstallReg -Name "DisplayVersion" -Value "1.2.0"
+Set-ItemProperty -Path $UninstallReg -Name "DisplayVersion" -Value "1.2.1"
 Set-ItemProperty -Path $UninstallReg -Name "Publisher" -Value "Zaid (rusty-player)"
 Set-ItemProperty -Path $UninstallReg -Name "InstallLocation" -Value $InstallDir
-Set-ItemProperty -Path $UninstallReg -Name "DisplayIcon" -Value "`"$GuiExe`",0"
+Set-ItemProperty -Path $UninstallReg -Name "DisplayIcon" -Value $IconRef
 Set-ItemProperty -Path $UninstallReg -Name "UninstallString" -Value "powershell.exe -ExecutionPolicy Bypass -File `"$Uninstaller`""
 Set-ItemProperty -Path $UninstallReg -Name "NoModify" -Type DWord -Value 1
 Set-ItemProperty -Path $UninstallReg -Name "NoRepair" -Type DWord -Value 1
@@ -138,7 +144,7 @@ foreach ($lnkPath in @(
     $lnk = $ws.CreateShortcut($lnkPath)
     $lnk.TargetPath = $GuiExe
     $lnk.WorkingDirectory = $env:USERPROFILE
-    $lnk.IconLocation = "$GuiExe,0"
+    $lnk.IconLocation = $IconRef
     $lnk.Description = "Rusty Player — Fast Rust Media Player"
     $lnk.Save()
 }

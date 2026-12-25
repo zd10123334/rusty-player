@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon.png" alt="Rusty Player Icon" width="128" />
+</p>
+
 # Rusty Player (`rusty-player`)
 
 A **fast, lightweight, Windows-Player-style media player built in Rust** — featuring a smooth gradient canvas, floating auto-hiding controls over video, a volume slider that boosts past 100% (up to **300%** with built-in anti-distortion soft limiting), and **automatic Picture-in-Picture (PiP)** whenever you minimize the window.
