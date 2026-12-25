@@ -18,6 +18,17 @@ body:
     id: description
     attributes:
       label: What happened?
-      description: Describe the issue and steps to reproduce.
+      description: Describe the result, the steps you took, and what you expected instead.
     validations:
       required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include OS and version, display/DPI configuration, and any relevant audio or GPU details.
+      placeholder: "Windows 11 24H2, 1920x1080, 125% scale"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output or logs
+      description: Paste terminal output or attach a log file if available. Remove personal information before posting.

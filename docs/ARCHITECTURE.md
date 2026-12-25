@@ -1,6 +1,9 @@
 # Architecture Overview
 
-**Rusty Player** is structured as a single Cargo crate (`rust_media`) paired with three focused native binaries, delivering a fast, low-memory media experience with zero Electron, WebView2, or .NET runtime overhead.
+**Rusty Player** is a single Cargo crate (`rust_media`) containing three native binaries:
+`rusty-player`, `rusty-media`, and the Windows setup executable.
+The desktop interface and core media pipeline share Rust code without Electron,
+WebView2, or .NET runtime dependencies.
 
 <p align="center">
   <img src="architecture.svg" width="880" alt="Rusty Player Architecture Diagram">
@@ -12,9 +15,9 @@
 
 | Target / Module | File | Responsibility |
 | --- | --- | --- |
-| **`rusty-player.exe`** | [`src/bin/rusty_player.rs`](../src/bin/rusty_player.rs) | Hardware-accelerated desktop player built with `eframe` / `egui`. Renders the gradient canvas, floating glass controls, custom vector icons, 0–300% boostable volume slider, and Auto-PiP on minimize. |
-| **`RustyPlayer-Setup.exe`** | [`src/bin/rusty_setup.rs`](../src/bin/rusty_setup.rs) | Self-contained Windows GUI installer that embeds `rusty-player.exe` + `rusty-player.ico`, registers HKCU file associations (no Admin/UAC needed), and walks the user through a post-install *"Make Rusty Player your default app?"* prompt. |
-| **`rusty-media.exe`** | [`src/bin/rusty_media_cli.rs`](../src/bin/rusty_media_cli.rs) | Command-line toolkit for `inspect`, `screenshot`, `convert` (trim/extract/offline boost), and launching `play`. |
+| **`rusty-player`** | [`src/bin/rusty_player.rs`](../src/bin/rusty_player.rs) | Hardware-accelerated desktop player built with `eframe` / `egui`. Renders the interface, floating controls, custom vector icons, boostable volume, and automatic PiP. |
+| **`RustyPlayer-Setup.exe`** | [`src/bin/rusty_setup.rs`](../src/bin/rusty_setup.rs) | Windows GUI installer that embeds `rusty-player.exe`, registers user-level file associations, and offers to open Windows Default Apps. |
+| **`rusty-media`** | [`src/bin/rusty_media_cli.rs`](../src/bin/rusty_media_cli.rs) | Command-line toolkit for `inspect`, `screenshot`, `convert`, and `play`. |
 | **Playback Engine** | [`engine.rs`](../engine.rs) | Master playback clock, playback speed (`0.5x` – `2.0x`), bounded 24-frame `crossbeam-channel` RGBA video pipeline, and synchronized audio sink management. |
 | **Audio DSP & Visualizer** | [`dsp.rs`](../dsp.rs) | Real-time interleaved audio processor applying gain up to `300%+`, transparent `tanh` soft-clipping above `0.80` amplitude to eliminate harsh distortion, and a 1024-point Hann-windowed `rustfft` analyzer feeding 32 logarithmic spectrum bars. |
 | **Windows OS Integration** | [`installer.rs`](../installer.rs) | Pure-Rust Windows Registry registration (`ProgID`, `OpenWithProgids`, `Capabilities\FileAssociations`, `RegisteredApplications`, `App Paths`, and `Uninstall`), Start Menu & Desktop shortcut creation, and clean `--uninstall`. |
