@@ -33,7 +33,7 @@ A **fast, lightweight, Windows-Player-style media player built in Rust** — fea
 | Key | Action |
 | --- | --- |
 | `Space` / Click Video | Play / Pause |
-| `←` / `→` | Seek `-5s` / `+5s` |
+| `←` / `→` | Seek `-10s` / `+10s` |
 | `↑` / `↓` | Volume / Audio Boost `+10%` / `-10%` |
 | `M` | Mute / Unmute |
 | `P` or **Minimize Window** | Picture-in-Picture (Always on Top) |

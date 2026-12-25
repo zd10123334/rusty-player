@@ -27,8 +27,8 @@ enum VectorIcon {
     Close,
     Play,
     Pause,
-    Back5,
-    Forward5,
+    Back10,
+    Forward10,
     Prev,
     Next,
     VolumeHigh,
@@ -353,13 +353,15 @@ impl RustyPlayerApp {
                 self.last_pointer_activity = Instant::now();
             }
             if i.key_pressed(Key::ArrowRight) {
-                let target = (self.engine.position_secs() + 5.0).min(self.engine.duration_secs());
+                let target = (self.engine.position_secs() + 10.0).min(self.engine.duration_secs());
                 self.engine.seek(target);
+                self.show_toast("+10s");
                 self.last_pointer_activity = Instant::now();
             }
             if i.key_pressed(Key::ArrowLeft) {
-                let target = (self.engine.position_secs() - 5.0).max(0.0);
+                let target = (self.engine.position_secs() - 10.0).max(0.0);
                 self.engine.seek(target);
+                self.show_toast("-10s");
                 self.last_pointer_activity = Instant::now();
             }
             if i.key_pressed(Key::ArrowUp) {
@@ -798,15 +800,16 @@ impl RustyPlayerApp {
                         if !self.pip_mode {
                             if icon_button(
                                 ui,
-                                VectorIcon::Back5,
-                                Vec2::new(28.0, 28.0),
+                                VectorIcon::Back10,
+                                Vec2::new(32.0, 28.0),
                                 false,
                                 Color32::WHITE,
                             )
-                            .on_hover_text("Back 5s (←)")
+                            .on_hover_text("Back 10s (←)")
                             .clicked()
                             {
-                                self.engine.seek((pos - 5.0).max(0.0));
+                                self.engine.seek((pos - 10.0).max(0.0));
+                                self.show_toast("-10s");
                             }
                         }
 
@@ -831,15 +834,16 @@ impl RustyPlayerApp {
                         if !self.pip_mode {
                             if icon_button(
                                 ui,
-                                VectorIcon::Forward5,
-                                Vec2::new(28.0, 28.0),
+                                VectorIcon::Forward10,
+                                Vec2::new(32.0, 28.0),
                                 false,
                                 Color32::WHITE,
                             )
-                            .on_hover_text("Forward 5s (→)")
+                            .on_hover_text("Forward 10s (→)")
                             .clicked()
                             {
-                                self.engine.seek((pos + 5.0).min(dur.max(pos + 5.0)));
+                                self.engine.seek((pos + 10.0).min(dur.max(pos + 10.0)));
+                                self.show_toast("+10s");
                             }
                         }
 
@@ -1377,7 +1381,11 @@ fn icon_button(
     };
     ui.painter().rect_filled(rect, rounding, bg);
 
-    let icon_rect = Rect::from_center_size(rect.center(), Vec2::new(15.0, 14.0));
+    let icon_rect = if matches!(icon, VectorIcon::Back10 | VectorIcon::Forward10) {
+        Rect::from_center_size(rect.center(), Vec2::new(22.0, 20.0))
+    } else {
+        Rect::from_center_size(rect.center(), Vec2::new(15.0, 14.0))
+    };
     paint_vector_icon(ui.painter(), icon_rect, icon, fg);
     resp
 }
@@ -1521,25 +1529,57 @@ fn paint_vector_icon(p: &egui::Painter, r: Rect, icon: VectorIcon, color: Color3
                 color,
             );
         }
-        VectorIcon::Back5 => {
-            // Double left chevron <<
-            let cy = r.center().y;
-            let x1 = r.center().x - 0.5;
-            let x2 = r.center().x + 4.5;
-            p.line_segment([Pos2::new(x1, r.top() + 2.5), Pos2::new(x1 - 4.0, cy)], stroke);
-            p.line_segment([Pos2::new(x1 - 4.0, cy), Pos2::new(x1, r.bottom() - 2.5)], stroke);
-            p.line_segment([Pos2::new(x2, r.top() + 2.5), Pos2::new(x2 - 4.0, cy)], stroke);
-            p.line_segment([Pos2::new(x2 - 4.0, cy), Pos2::new(x2, r.bottom() - 2.5)], stroke);
+        VectorIcon::Back10 => {
+            // Circular counter-clockwise skip-back arrow arc with crisp "10" in the center
+            let c = Pos2::new(r.center().x, r.center().y + 1.0);
+            let rad = 8.2_f32;
+            let start_deg = -90.0_f32;
+            let end_deg = 175.0_f32;
+            let segs = 18;
+            let mut pts = Vec::with_capacity(segs + 1);
+            for i in 0..=segs {
+                let deg = start_deg + (end_deg - start_deg) * (i as f32 / segs as f32);
+                let a = deg.to_radians();
+                pts.push(Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin()));
+            }
+            p.add(Shape::line(pts, Stroke::new(1.4_f32, color)));
+            // Left-pointing arrowhead at top of arc
+            let tip = Pos2::new(c.x - 1.5, c.y - rad);
+            p.line_segment([tip, Pos2::new(tip.x + 3.4, tip.y - 2.3)], Stroke::new(1.5_f32, color));
+            p.line_segment([tip, Pos2::new(tip.x + 3.2, tip.y + 2.5)], Stroke::new(1.5_f32, color));
+            p.text(
+                Pos2::new(c.x, c.y + 0.8),
+                Align2::CENTER_CENTER,
+                "10",
+                FontId::proportional(8.8),
+                color,
+            );
         }
-        VectorIcon::Forward5 => {
-            // Double right chevron >>
-            let cy = r.center().y;
-            let x1 = r.center().x - 4.5;
-            let x2 = r.center().x + 0.5;
-            p.line_segment([Pos2::new(x1, r.top() + 2.5), Pos2::new(x1 + 4.0, cy)], stroke);
-            p.line_segment([Pos2::new(x1 + 4.0, cy), Pos2::new(x1, r.bottom() - 2.5)], stroke);
-            p.line_segment([Pos2::new(x2, r.top() + 2.5), Pos2::new(x2 + 4.0, cy)], stroke);
-            p.line_segment([Pos2::new(x2 + 4.0, cy), Pos2::new(x2, r.bottom() - 2.5)], stroke);
+        VectorIcon::Forward10 => {
+            // Circular clockwise skip-forward arrow arc with crisp "10" in the center
+            let c = Pos2::new(r.center().x, r.center().y + 1.0);
+            let rad = 8.2_f32;
+            let start_deg = -90.0_f32;
+            let end_deg = -355.0_f32;
+            let segs = 18;
+            let mut pts = Vec::with_capacity(segs + 1);
+            for i in 0..=segs {
+                let deg = start_deg + (end_deg - start_deg) * (i as f32 / segs as f32);
+                let a = deg.to_radians();
+                pts.push(Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin()));
+            }
+            p.add(Shape::line(pts, Stroke::new(1.4_f32, color)));
+            // Right-pointing arrowhead at top of arc
+            let tip = Pos2::new(c.x + 1.5, c.y - rad);
+            p.line_segment([tip, Pos2::new(tip.x - 3.4, tip.y - 2.3)], Stroke::new(1.5_f32, color));
+            p.line_segment([tip, Pos2::new(tip.x - 3.2, tip.y + 2.5)], Stroke::new(1.5_f32, color));
+            p.text(
+                Pos2::new(c.x, c.y + 0.8),
+                Align2::CENTER_CENTER,
+                "10",
+                FontId::proportional(8.8),
+                color,
+            );
         }
         VectorIcon::Prev => {
             p.rect_filled(
