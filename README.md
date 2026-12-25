@@ -39,7 +39,7 @@
 
 - GPU-accelerated desktop UI built with `eframe` and `egui`
 - Floating, auto-hiding playback controls over video
-- 10-second seek buttons and playback rates from `0.5x` to `2.0x`
+- 10-second seek buttons, playback rates (`0.5x` to `2.0x`), and video scaling modes (**Fit**, **Crop/Fill**, **Stretch**, `16:9`, `4:3`, `21:9`, `1:1`)
 - Volume boost from `0%` to `300%`, with soft clipping to reduce distortion
 - Automatic borderless, always-on-top PiP mode when minimizing
 - Real-time 32-band FFT visualizer for audio
@@ -168,6 +168,7 @@ cargo build --release --bin RustyPlayer-Setup
 | `↑` / `↓` | Volume / Audio Boost `+10%` / `-10%` (up to `300%`) |
 | `M` | Mute / Unmute |
 | `P` or **Minimize Window** | Toggle **Picture-in-Picture** (Always on Top) |
+| `A` | Cycle video scaling (**Fit / Crop / Stretch / 16:9 / 4:3 / 21:9 / 1:1**) |
 | `F` / `F11` / Double-Click | Toggle Fullscreen |
 | `Esc` | Exit Fullscreen or PiP |
 

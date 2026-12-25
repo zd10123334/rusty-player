@@ -2,6 +2,11 @@
 
 All notable changes to **Rusty Player** are documented in this file.
 
+## [v1.0.2] — 2026-12-25
+
+### Added
+- **Video Fit, Crop, Stretch & Aspect Ratio Modes**: Added a floating **Fit / Aspect** selector button (and `A` shortcut) supporting **Fit Screen**, **Fill / Crop Screen**, **Stretch to Fill**, **16:9 Widescreen**, **4:3 Classic**, **21:9 Cinema**, and **Original Size (1:1)**.
+
 ## [v1.0.1] — 2026-12-25
 
 ### Added

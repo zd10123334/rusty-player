@@ -166,6 +166,122 @@ enum VectorIcon {
     Repeat,
     Queue,
     FolderOpen,
+    AspectMode,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum VideoScaleMode {
+    Fit,
+    CropFill,
+    Stretch,
+    Ratio16x9,
+    Ratio4x3,
+    Ratio21x9,
+    Original,
+}
+
+impl VideoScaleMode {
+    const ALL: [VideoScaleMode; 7] = [
+        VideoScaleMode::Fit,
+        VideoScaleMode::CropFill,
+        VideoScaleMode::Stretch,
+        VideoScaleMode::Ratio16x9,
+        VideoScaleMode::Ratio4x3,
+        VideoScaleMode::Ratio21x9,
+        VideoScaleMode::Original,
+    ];
+
+    fn short_label(self) -> &'static str {
+        match self {
+            VideoScaleMode::Fit => "Fit",
+            VideoScaleMode::CropFill => "Crop",
+            VideoScaleMode::Stretch => "Stretch",
+            VideoScaleMode::Ratio16x9 => "16:9",
+            VideoScaleMode::Ratio4x3 => "4:3",
+            VideoScaleMode::Ratio21x9 => "21:9",
+            VideoScaleMode::Original => "1:1",
+        }
+    }
+
+    fn display_name(self) -> &'static str {
+        match self {
+            VideoScaleMode::Fit => "Fit Screen (Default)",
+            VideoScaleMode::CropFill => "Fill / Crop Screen",
+            VideoScaleMode::Stretch => "Stretch to Fill",
+            VideoScaleMode::Ratio16x9 => "16:9 Widescreen",
+            VideoScaleMode::Ratio4x3 => "4:3 Classic",
+            VideoScaleMode::Ratio21x9 => "21:9 Cinema",
+            VideoScaleMode::Original => "Original Size (1:1)",
+        }
+    }
+
+    fn next(self) -> Self {
+        let idx = Self::ALL.iter().position(|&m| m == self).unwrap_or(0);
+        Self::ALL[(idx + 1) % Self::ALL.len()]
+    }
+
+    /// Computes `(destination_rect, uv_rect)` for rendering the video texture inside `canvas_rect`.
+    fn compute_layout(self, canvas_rect: Rect, tex_size: Vec2) -> (Rect, Rect) {
+        let cw = canvas_rect.width().max(1.0);
+        let ch = canvas_rect.height().max(1.0);
+        let tw = tex_size.x.max(1.0);
+        let th = tex_size.y.max(1.0);
+        let full_uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+
+        match self {
+            VideoScaleMode::Fit => {
+                let scale = (cw / tw).min(ch / th);
+                let draw_size = Vec2::new(tw * scale, th * scale);
+                (Rect::from_center_size(canvas_rect.center(), draw_size), full_uv)
+            }
+            VideoScaleMode::CropFill => {
+                // Fill the entire canvas cleanly by center-cropping the overflowing UV axis
+                let canvas_aspect = cw / ch;
+                let tex_aspect = tw / th;
+                let uv = if tex_aspect > canvas_aspect {
+                    let visible_w = (canvas_aspect / tex_aspect).clamp(0.01, 1.0);
+                    let margin = (1.0 - visible_w) * 0.5;
+                    Rect::from_min_max(Pos2::new(margin, 0.0), Pos2::new(1.0 - margin, 1.0))
+                } else {
+                    let visible_h = (tex_aspect / canvas_aspect).clamp(0.01, 1.0);
+                    let margin = (1.0 - visible_h) * 0.5;
+                    Rect::from_min_max(Pos2::new(0.0, margin), Pos2::new(1.0, 1.0 - margin))
+                };
+                (canvas_rect, uv)
+            }
+            VideoScaleMode::Stretch => (canvas_rect, full_uv),
+            VideoScaleMode::Ratio16x9 | VideoScaleMode::Ratio4x3 | VideoScaleMode::Ratio21x9 => {
+                let target_aspect = match self {
+                    VideoScaleMode::Ratio16x9 => 16.0 / 9.0,
+                    VideoScaleMode::Ratio4x3 => 4.0 / 3.0,
+                    VideoScaleMode::Ratio21x9 => 21.0 / 9.0,
+                    _ => tw / th,
+                };
+                let (w, h) = if cw / ch > target_aspect {
+                    (ch * target_aspect, ch)
+                } else {
+                    (cw, cw / target_aspect)
+                };
+                (
+                    Rect::from_center_size(canvas_rect.center(), Vec2::new(w, h)),
+                    full_uv,
+                )
+            }
+            VideoScaleMode::Original => {
+                // True 1:1 pixel size centered (clipped cleanly if larger than window)
+                let draw_w = tw.min(cw);
+                let draw_h = th.min(ch);
+                let uv_w = (draw_w / tw).clamp(0.01, 1.0);
+                let uv_h = (draw_h / th).clamp(0.01, 1.0);
+                let mx = (1.0 - uv_w) * 0.5;
+                let my = (1.0 - uv_h) * 0.5;
+                (
+                    Rect::from_center_size(canvas_rect.center(), Vec2::new(draw_w, draw_h)),
+                    Rect::from_min_max(Pos2::new(mx, my), Pos2::new(1.0 - mx, 1.0 - my)),
+                )
+            }
+        }
+    }
 }
 
 struct PlaylistEntry {
@@ -186,6 +302,8 @@ struct RustyPlayerApp {
     pip_mode: bool,
     is_fullscreen: bool,
     show_queue_popup: bool,
+    show_scale_popup: bool,
+    video_scale_mode: VideoScaleMode,
     last_normal_size: Vec2,
     last_normal_pos: Option<Pos2>,
     pip_transition_cooldown: Option<Instant>,
@@ -255,6 +373,8 @@ impl RustyPlayerApp {
             pip_mode: false,
             is_fullscreen: false,
             show_queue_popup: false,
+            show_scale_popup: false,
+            video_scale_mode: VideoScaleMode::Fit,
             last_normal_size: Vec2::new(1080.0, 660.0),
             last_normal_pos: None,
             pip_transition_cooldown: None,
@@ -406,6 +526,7 @@ impl RustyPlayerApp {
         self.pip_mode = true;
         self.is_fullscreen = false;
         self.show_queue_popup = false;
+        self.show_scale_popup = false;
         self.pip_transition_cooldown = Some(Instant::now());
         self.pending_pip_restore_frames = 0;
 
@@ -748,8 +869,16 @@ impl RustyPlayerApp {
             if i.key_pressed(Key::F) || i.key_pressed(Key::F11) {
                 self.toggle_fullscreen(ctx);
             }
+            if i.key_pressed(Key::A) {
+                self.video_scale_mode = self.video_scale_mode.next();
+                self.show_toast(format!("Video: {}", self.video_scale_mode.display_name()));
+                self.last_pointer_activity = Instant::now();
+            }
             if i.key_pressed(Key::Escape) {
-                if self.is_fullscreen {
+                if self.show_scale_popup || self.show_queue_popup {
+                    self.show_scale_popup = false;
+                    self.show_queue_popup = false;
+                } else if self.is_fullscreen {
                     self.toggle_fullscreen(ctx);
                 } else if self.pip_mode {
                     self.exit_pip(ctx);
@@ -1324,6 +1453,37 @@ impl RustyPlayerApp {
                                     self.enter_pip(ctx);
                                 }
 
+                                // Video Aspect / Fit / Crop / Stretch selector button (when playing video)
+                                if self
+                                    .engine
+                                    .metadata
+                                    .as_ref()
+                                    .map(|m| m.has_video)
+                                    .unwrap_or(false)
+                                {
+                                    let is_custom = self.video_scale_mode != VideoScaleMode::Fit;
+                                    let btn_resp = icon_pill_button(
+                                        ui,
+                                        VectorIcon::AspectMode,
+                                        self.video_scale_mode.short_label(),
+                                        if is_custom {
+                                            Color32::from_rgb(255, 165, 95)
+                                        } else {
+                                            Color32::WHITE
+                                        },
+                                        self.show_scale_popup,
+                                    )
+                                    .on_hover_text(
+                                        "Video Fit / Crop / Stretch / Aspect Ratio (A to cycle)",
+                                    );
+                                    if btn_resp.clicked() {
+                                        self.show_scale_popup = !self.show_scale_popup;
+                                        if self.show_scale_popup {
+                                            self.show_queue_popup = false;
+                                        }
+                                    }
+                                }
+
                                 let loop_col = if self.engine.loop_playback {
                                     Color32::from_rgb(255, 135, 70)
                                 } else {
@@ -1378,6 +1538,91 @@ impl RustyPlayerApp {
                         });
                     });
                 });
+            });
+    }
+
+    fn render_scale_popup(&mut self, ctx: &egui::Context, canvas_rect: Rect) {
+        if !self.show_scale_popup || self.pip_mode {
+            return;
+        }
+        let w = 210.0;
+        let bar_w = (canvas_rect.width() - 44.0).clamp(240.0, 960.0);
+        let right_edge = canvas_rect.center().x + bar_w * 0.5;
+        let popup_h = 225.0;
+        let pos = Pos2::new(
+            (right_edge - w - 54.0).max(canvas_rect.left() + 12.0),
+            (canvas_rect.bottom() - 82.0 - 18.0 - popup_h - 10.0).max(canvas_rect.top() + 52.0),
+        );
+
+        egui::Area::new(egui::Id::new("scale_mode_popup"))
+            .fixed_pos(pos)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(Color32::from_rgba_unmultiplied(18, 22, 34, 240))
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+                    ))
+                    .rounding(Rounding::same(12.0))
+                    .inner_margin(egui::Margin::same(10.0))
+                    .show(ui, |ui| {
+                        ui.set_width(w);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Video Fit & Aspect")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new("Key: A")
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(Color32::from_rgb(150, 160, 185)),
+                                    );
+                                },
+                            );
+                        });
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+
+                        for mode in VideoScaleMode::ALL {
+                            let active = self.video_scale_mode == mode;
+                            let fill = if active {
+                                Color32::from_rgb(238, 100, 48)
+                            } else {
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+                            };
+                            let text_col = if active {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(220, 226, 242)
+                            };
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(mode.display_name())
+                                            .size(12.0)
+                                            .color(text_col),
+                                    )
+                                    .fill(fill)
+                                    .min_size(Vec2::new(w, 26.0))
+                                    .rounding(Rounding::same(7.0)),
+                                )
+                                .clicked()
+                            {
+                                self.video_scale_mode = mode;
+                                self.show_scale_popup = false;
+                                self.show_toast(format!("Video: {}", mode.display_name()));
+                            }
+                            ui.add_space(3.0);
+                        }
+                    });
             });
     }
 
@@ -1509,6 +1754,7 @@ impl eframe::App for RustyPlayerApp {
                 || !self.engine.is_playing()
                 || self.is_scrubbing
                 || self.show_queue_popup
+                || self.show_scale_popup
                 || self.last_pointer_activity.elapsed() < Duration::from_millis(2200)
         };
 
@@ -1641,16 +1887,13 @@ impl eframe::App for RustyPlayerApp {
                 } else if has_video {
                     if let Some(ref tex) = self.video_texture {
                         let tex_size = tex.size_vec2();
-                        let scale = (canvas_rect.width() / tex_size.x)
-                            .min(canvas_rect.height() / tex_size.y);
-                        let draw_size = tex_size * scale;
-                        let img_rect = Rect::from_center_size(canvas_rect.center(), draw_size);
-                        painter.image(
-                            tex.id(),
-                            img_rect,
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
+                        let mode = if self.pip_mode {
+                            VideoScaleMode::Fit
+                        } else {
+                            self.video_scale_mode
+                        };
+                        let (img_rect, uv_rect) = mode.compute_layout(canvas_rect, tex_size);
+                        painter.image(tex.id(), img_rect, uv_rect, Color32::WHITE);
                     }
                 } else {
                     self.draw_audio_stage(ui, canvas_rect, &snap);
@@ -1696,6 +1939,7 @@ impl eframe::App for RustyPlayerApp {
         self.render_floating_top_bar(ctx, canvas_rect, controls_visible);
         self.render_floating_bottom_controls(ctx, canvas_rect, controls_visible);
         self.render_queue_popup(ctx, canvas_rect);
+        self.render_scale_popup(ctx, canvas_rect);
         self.render_update_banner(ctx, canvas_rect);
 
         if self.engine.is_playing() {
@@ -2057,6 +2301,16 @@ fn paint_vector_icon(p: &egui::Painter, r: Rect, icon: VectorIcon, color: Color3
                 ],
                 thin,
             );
+        }
+        VectorIcon::AspectMode => {
+            // Outer screen frame + diagonal expand arrows representing Fit/Crop/Stretch aspect control
+            p.rect_stroke(r, Rounding::same(2.0), thin);
+            let tl = Pos2::new(r.left() + 3.0, r.top() + 3.0);
+            let br = Pos2::new(r.right() - 3.0, r.bottom() - 3.0);
+            p.line_segment([tl, Pos2::new(tl.x + 3.5, tl.y)], thin);
+            p.line_segment([tl, Pos2::new(tl.x, tl.y + 3.5)], thin);
+            p.line_segment([br, Pos2::new(br.x - 3.5, br.y)], thin);
+            p.line_segment([br, Pos2::new(br.x, br.y - 3.5)], thin);
         }
     }
 }
