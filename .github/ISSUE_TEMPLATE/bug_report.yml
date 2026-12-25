@@ -1,0 +1,23 @@
+name: Bug Report
+description: Report a playback, PiP, audio booster, or installer issue in Rusty Player
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Rusty Player Version
+      placeholder: e.g. v1.3.0
+    validations:
+      required: true
+  - type: input
+    id: media
+    attributes:
+      label: Media Format / Codec
+      placeholder: e.g. MP4 (H.264 + AAC), MKV, FLAC
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue and steps to reproduce.
+    validations:
+      required: true

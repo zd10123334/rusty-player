@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="960" y2="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0d111d"/>
+      <stop offset="50%" stop-color="#141326"/>
+      <stop offset="100%" stop-color="#21131b"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ff9944"/>
+      <stop offset="100%" stop-color="#ee5a24"/>
+    </linearGradient>
+    <linearGradient id="cardBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#191f31"/>
+      <stop offset="100%" stop-color="#131726"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ee6430"/>
+    </marker>
+    <marker id="arrowSub" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c8db5"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas Backdrop -->
+  <rect width="960" height="540" rx="18" fill="url(#bgGrad)" stroke="#2b334a" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="36" y="44" fill="#ffffff" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="20" font-weight="700">Rusty Player — End-to-End Rust Architecture</text>
+  <text x="36" y="66" fill="#9aa7c7" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="12.5">GPU-accelerated native frontend · Synchronized A/V playback engine · Real-time 300% DSP booster · Pure-Rust codecs &amp; Windows OS integration</text>
+
+  <!-- Layer 1: Desktop & CLI Presentation Layer -->
+  <rect x="32" y="88" width="896" height="104" rx="12" fill="url(#cardBg)" stroke="#3b4563" stroke-width="1.2"/>
+  <rect x="32" y="88" width="6" height="104" rx="3" fill="url(#accentGrad)"/>
+  <text x="52" y="112" fill="#ff9a5a" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="1.2">LAYER 1 · PRESENTATION &amp; DISTRIBUTION</text>
+
+  <!-- Box 1A -->
+  <rect x="52" y="122" width="276" height="58" rx="8" fill="#1e263b" stroke="#ee6430" stroke-width="1.2"/>
+  <text x="66" y="143" fill="#ffffff" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13.5" font-weight="700">rusty-player.exe (GUI)</text>
+  <text x="66" y="162" fill="#b4c0dc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11">egui + glow GPU canvas · Floating glass dock</text>
+  <text x="66" y="175" fill="#8b99bd" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="10.5">Auto-PiP on minimize · 10s skip · Vector icons</text>
+
+  <!-- Box 1B -->
+  <rect x="344" y="122" width="276" height="58" rx="8" fill="#1e263b" stroke="#47557a" stroke-width="1.2"/>
+  <text x="358" y="143" fill="#ffffff" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13.5" font-weight="700">RustyPlayer-Setup.exe</text>
+  <text x="358" y="162" fill="#b4c0dc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11">Self-contained Windows Setup wizard (no admin)</text>
+  <text x="358" y="175" fill="#8b99bd" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="10.5">HKCU Default Apps · Open With · Uninstall entry</text>
+
+  <!-- Box 1C -->
+  <rect x="636" y="122" width="276" height="58" rx="8" fill="#1e263b" stroke="#47557a" stroke-width="1.2"/>
+  <text x="650" y="143" fill="#ffffff" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13.5" font-weight="700">rusty-media.exe (CLI)</text>
+  <text x="650" y="162" fill="#b4c0dc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11">inspect · screenshot · convert · play</text>
+  <text x="650" y="175" fill="#8b99bd" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="10.5">JSON stream metadata · Offline trim &amp; boost</text>
+
+  <!-- Arrows Layer 1 -> Layer 2 -->
+  <line x1="190" y1="192" x2="190" y2="222" stroke="#ee6430" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="482" y1="192" x2="482" y2="222" stroke="#7c8db5" stroke-width="1.8" marker-end="url(#arrowSub)"/>
+  <line x1="774" y1="192" x2="774" y2="222" stroke="#7c8db5" stroke-width="1.8" marker-end="url(#arrowSub)"/>
+
+  <!-- Layer 2: Synchronized Media Engine & DSP -->
+  <rect x="32" y="226" width="896" height="122" rx="12" fill="url(#cardBg)" stroke="#3b4563" stroke-width="1.2"/>
+  <rect x="32" y="226" width="6" height="122" rx="3" fill="#6366f1"/>
+  <text x="52" y="250" fill="#a5b4fc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="1.2">LAYER 2 · MEDIA ENGINE &amp; REAL-TIME AUDIO DSP (rust_media crate)</text>
+
+  <!-- Box 2A -->
+  <rect x="52" y="262" width="276" height="72" rx="8" fill="#1b2236" stroke="#5b6699" stroke-width="1.2"/>
+  <text x="66" y="283" fill="#ffffff" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13" font-weight="700">MediaEngine (engine.rs)</text>
+  <text x="66" y="301" fill="#b4c0dc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11">Master wallclock &amp; speed (0.5x – 2.0x)</text>
+  <text x="66" y="317" fill="#8b99bd" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="10.5">Bounded crossbeam RGBA frame queue (24 slots)</text>
+
+  <!-- Box 2B -->
+  <rect x="344" y="262" width="276" height="72" rx="8" fill="#1b2236" stroke="#ee6430" stroke-width="1.2"/>
+  <text x="358" y="283" fill="#ffffff" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13" font-weight="700">Audio DSP &amp; FFT (dsp.rs)</text>
+  <text x="358" y="301" fill="#b4c0dc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11">0% – 300% Boost + tanh Soft-Clip Limiter</text>
+  <text x="358" y="317" fill="#8b99bd" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="10.5">1024-pt Hann FFT · 32-band log spectrum tap</text>
+
+  <!-- Box 2C -->
+  <rect x="636" y="262" width="276" height="72" rx="8" fill="#1b2236" stroke="#5b6699" stroke-width="1.2"/>
+  <text x="650" y="283" fill="#ffffff" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13" font-weight="700">OS &amp; Toolkit (installer.rs / tools.rs)</text>
+  <text x="650" y="301" fill="#b4c0dc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11">Windows Registry ProgID &amp; Capabilities API</text>
+  <text x="650" y="317" fill="#8b99bd" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="10.5">Media Inspector · Frame Capture · Clipper</text>
+
+  <!-- Arrows Layer 2 -> Layer 3 -->
+  <line x1="190" y1="348" x2="190" y2="378" stroke="#ee6430" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="482" y1="348" x2="482" y2="378" stroke="#ee6430" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="774" y1="348" x2="774" y2="378" stroke="#7c8db5" stroke-width="1.8" marker-end="url(#arrowSub)"/>
+
+  <!-- Layer 3: Decoders, Containers & System Hardware -->
+  <rect x="32" y="382" width="896" height="126" rx="12" fill="url(#cardBg)" stroke="#3b4563" stroke-width="1.2"/>
+  <rect x="32" y="382" width="6" height="126" rx="3" fill="#10b981"/>
+  <text x="52" y="406" fill="#6ee7b7" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="1.2">LAYER 3 · DECODERS, PIXEL/AUDIO PIPELINES &amp; OS OUTPUT</text>
+
+  <!-- Box 3A -->
+  <rect x="52" y="418" width="276" height="74" rx="8" fill="#18222d" stroke="#2c6e58" stroke-width="1.2"/>
+  <text x="66" y="439" fill="#ffffff" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13" font-weight="700">Pure-Rust Codecs &amp; Containers</text>
+  <text x="66" y="457" fill="#b4c0dc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11">Symphonia · Lewton · Ogg · GIF · BT.601 YUV</text>
+  <text x="66" y="473" fill="#8b99bd" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="10.5">MP3 · FLAC · WAV · Ogg Vorbis · AAC · GIF</text>
+
+  <!-- Box 3B -->
+  <rect x="344" y="418" width="276" height="74" rx="8" fill="#18222d" stroke="#2c6e58" stroke-width="1.2"/>
+  <text x="358" y="439" fill="#ffffff" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13" font-weight="700">Universal Video Bridge</text>
+  <text x="358" y="457" fill="#b4c0dc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11">Zero-copy RGBA &amp; PCM pipe via FFmpeg</text>
+  <text x="358" y="473" fill="#8b99bd" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="10.5">MP4 · MKV · WebM · AVI · MOV · WMV · FLV · TS</text>
+
+  <!-- Box 3C -->
+  <rect x="636" y="418" width="276" height="74" rx="8" fill="#18222d" stroke="#2c6e58" stroke-width="1.2"/>
+  <text x="650" y="439" fill="#ffffff" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13" font-weight="700">Native Hardware Output</text>
+  <text x="650" y="457" fill="#b4c0dc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11">OpenGL / Glow Texture Upload (60 FPS)</text>
+  <text x="650" y="473" fill="#8b99bd" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="10.5">Rodio + CPAL WASAPI Low-Latency Audio</text>
+</svg>
