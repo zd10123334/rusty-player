@@ -2,6 +2,14 @@
 
 All notable changes to **Rusty Player** are documented in this file.
 
+## [v1.0.3] — 2026-12-25
+
+### Enhanced (UI/UX Pro Max Polish)
+- **Custom Cinema Timeline Scrubber**: Track smoothly thickens on hover, glows softly while dragging, and displays a floating timestamp preview tooltip directly above the cursor.
+- **Custom 0%–300% Volume Booster Slider**: Added a clean `100%` unity notch with magnetic snap and a luminous amber-gold visual boost segment for volume levels above `100%`.
+- **Smooth Controls Fade & Micro-Interactions**: Floating top/bottom glass overlays fade smoothly (`150ms` in / `280ms` out), with a crisp center icon pulse on Play/Pause or `10s` skips.
+- **Refined Glassmorphic Home Card & Mirrored Audio Stage**: Added a centered Fluent glass drop-zone card with live drag-hover border highlight, embedded brand icon, shortcut hints, and a luminous mirrored 32-band FFT spectrum visualizer.
+
 ## [v1.0.2] — 2026-12-25
 
 ### Added

@@ -22,8 +22,45 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 const EMBEDDED_ICO: &[u8] = include_bytes!("../../assets/rusty-player.ico");
+const EMBEDDED_LOGO_PNG: &[u8] = include_bytes!("../../assets/icon.png");
 const PIP_WIDTH: f32 = 430.0;
 const PIP_HEIGHT: f32 = 242.0;
+
+/// Semantic design tokens synthesized via `ui-ux-pro-max` (OLED Dark + Fluent Acrylic Glass).
+/// All foreground/surface pairs meet >= 4.5:1 text contrast and >= 3:1 non-text icon contrast.
+mod theme {
+    use eframe::egui::Color32;
+
+    pub const BG_TL: Color32 = Color32::from_rgb(10, 12, 22);
+    pub const BG_TR: Color32 = Color32::from_rgb(20, 15, 36);
+    pub const BG_BL: Color32 = Color32::from_rgb(11, 10, 20);
+    pub const BG_BR: Color32 = Color32::from_rgb(32, 16, 24);
+
+    pub const ACCENT: Color32 = Color32::from_rgb(242, 104, 48);
+    pub const ACCENT_HOVER: Color32 = Color32::from_rgb(255, 124, 68);
+    pub const BOOST_AMBER: Color32 = Color32::from_rgb(255, 160, 72);
+
+    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(248, 250, 252);   // #F8FAFC
+    pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(186, 198, 218); // >= 7:1 on dark glass
+    pub const TEXT_MUTED: Color32 = Color32::from_rgb(148, 163, 184);     // #94A3B8
+
+    pub fn with_alpha(c: Color32, a_mul: f32) -> Color32 {
+        let a = ((c.a() as f32) * a_mul.clamp(0.0, 1.0)).round() as u8;
+        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+    }
+
+    pub fn glass_dock(opacity: f32) -> Color32 {
+        with_alpha(Color32::from_rgba_unmultiplied(15, 18, 30, 222), opacity)
+    }
+
+    pub fn glass_flyout() -> Color32 {
+        Color32::from_rgba_unmultiplied(16, 20, 34, 244)
+    }
+
+    pub fn glass_border(opacity: f32) -> Color32 {
+        with_alpha(Color32::from_rgba_unmultiplied(255, 255, 255, 34), opacity)
+    }
+}
 
 #[cfg(windows)]
 mod win32_pip {
@@ -293,6 +330,7 @@ struct PlaylistEntry {
 struct RustyPlayerApp {
     engine: MediaEngine,
     video_texture: Option<TextureHandle>,
+    logo_texture: Option<TextureHandle>,
     last_uploaded_ts: f64,
 
     playlist: Vec<PlaylistEntry>,
@@ -309,9 +347,11 @@ struct RustyPlayerApp {
     pip_transition_cooldown: Option<Instant>,
     pending_pip_restore_frames: u8,
 
-    // Floating controls auto-hide state
+    // Floating controls auto-hide & smooth opacity state
     last_pointer_activity: Instant,
     last_pointer_pos: Option<Pos2>,
+    controls_opacity: f32,
+    center_pulse: Option<(VectorIcon, Instant)>,
 
     // Timeline scrubbing state
     scrub_value: f64,
@@ -364,9 +404,24 @@ impl RustyPlayerApp {
             });
         }
 
+        let logo_texture = image::load_from_memory(EMBEDDED_LOGO_PNG)
+            .ok()
+            .map(|img| {
+                let rgba = img
+                    .resize(160, 160, image::imageops::FilterType::Lanczos3)
+                    .to_rgba8();
+                let (w, h) = rgba.dimensions();
+                cc.egui_ctx.load_texture(
+                    "home_brand_logo",
+                    ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba.into_raw()),
+                    TextureOptions::LINEAR,
+                )
+            });
+
         let mut app = Self {
             engine: MediaEngine::new(),
             video_texture: None,
+            logo_texture,
             last_uploaded_ts: -1.0,
             playlist: Vec::new(),
             current_index: None,
@@ -381,6 +436,8 @@ impl RustyPlayerApp {
             pending_pip_restore_frames: 0,
             last_pointer_activity: Instant::now(),
             last_pointer_pos: None,
+            controls_opacity: 1.0,
+            center_pulse: None,
             scrub_value: 0.0,
             is_scrubbing: false,
             is_windows_installed: is_installed_in_windows(),
@@ -410,6 +467,17 @@ impl RustyPlayerApp {
 
     fn show_toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), Instant::now()));
+    }
+
+    fn toggle_play_with_pulse(&mut self) {
+        self.engine.toggle_play_pause();
+        let icon = if self.engine.is_playing() {
+            VectorIcon::Play
+        } else {
+            VectorIcon::Pause
+        };
+        self.center_pulse = Some((icon, Instant::now()));
+        self.last_pointer_activity = Instant::now();
     }
 
     fn add_files(&mut self, paths: Vec<PathBuf>, play_first: bool) {
@@ -819,18 +887,19 @@ impl RustyPlayerApp {
 
         ctx.input(|i| {
             if i.key_pressed(Key::Space) {
-                self.engine.toggle_play_pause();
-                self.last_pointer_activity = Instant::now();
+                self.toggle_play_with_pulse();
             }
             if i.key_pressed(Key::ArrowRight) {
                 let target = (self.engine.position_secs() + 10.0).min(self.engine.duration_secs());
                 self.engine.seek(target);
+                self.center_pulse = Some((VectorIcon::Forward10, Instant::now()));
                 self.show_toast("+10s");
                 self.last_pointer_activity = Instant::now();
             }
             if i.key_pressed(Key::ArrowLeft) {
                 let target = (self.engine.position_secs() - 10.0).max(0.0);
                 self.engine.seek(target);
+                self.center_pulse = Some((VectorIcon::Back10, Instant::now()));
                 self.show_toast("-10s");
                 self.last_pointer_activity = Instant::now();
             }
@@ -912,16 +981,11 @@ impl RustyPlayerApp {
     }
 
     fn draw_gradient_background(painter: &egui::Painter, rect: Rect) {
-        let top_left = Color32::from_rgb(12, 16, 28);
-        let top_right = Color32::from_rgb(24, 18, 38);
-        let bottom_left = Color32::from_rgb(16, 12, 24);
-        let bottom_right = Color32::from_rgb(38, 20, 26);
-
         let mut mesh = Mesh::default();
-        mesh.colored_vertex(rect.left_top(), top_left);
-        mesh.colored_vertex(rect.right_top(), top_right);
-        mesh.colored_vertex(rect.right_bottom(), bottom_right);
-        mesh.colored_vertex(rect.left_bottom(), bottom_left);
+        mesh.colored_vertex(rect.left_top(), theme::BG_TL);
+        mesh.colored_vertex(rect.right_top(), theme::BG_TR);
+        mesh.colored_vertex(rect.right_bottom(), theme::BG_BR);
+        mesh.colored_vertex(rect.left_bottom(), theme::BG_BL);
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(0, 2, 3);
         painter.add(Shape::mesh(mesh));
@@ -930,66 +994,96 @@ impl RustyPlayerApp {
     fn draw_audio_stage(&self, ui: &mut egui::Ui, rect: Rect, snap: &VisualizerSnapshot) {
         let painter = ui.painter_at(rect);
 
+        // Smooth radial bloom mesh (transparent outer ring — zero hard circle edge!)
+        let energy = (snap.rms_level * 2.0).clamp(0.0, 1.0);
+        let glow_r = (rect.height() * 0.28 + energy * 34.0).clamp(90.0, 260.0);
+        paint_radial_glow(
+            &painter,
+            Pos2::new(rect.center().x, rect.center().y + 18.0),
+            glow_r,
+            Color32::from_rgba_unmultiplied(242, 104, 48, (34.0 + energy * 36.0) as u8),
+        );
+
+        // Mirrored ambient 32-band FFT spectrum with smooth reflection
         let n = snap.spectrum_bars.len();
-        let vis_w = (rect.width() * 0.65).clamp(180.0, 620.0);
+        let vis_w = (rect.width() * 0.64).clamp(180.0, 640.0);
         let start_x = rect.center().x - vis_w * 0.5;
         let slot_w = vis_w / n as f32;
-        let bar_w = (slot_w * 0.62).max(2.0);
-        let base_y = rect.center().y + 72.0;
-        let max_h = (rect.height() * 0.28).clamp(36.0, 140.0);
+        let bar_w = (slot_w * 0.60).max(2.5);
+        let base_y = rect.center().y + 112.0;
+        let max_h = (rect.height() * 0.24).clamp(36.0, 132.0);
 
         for (i, &val) in snap.spectrum_bars.iter().enumerate() {
-            let h = (val * max_h).max(3.0);
+            let h = (val * max_h).max(3.5);
             let x = start_x + i as f32 * slot_w;
             let t = i as f32 / (n - 1) as f32;
-            let color = Color32::from_rgba_unmultiplied(
-                (255.0 - 90.0 * t) as u8,
-                (115.0 + 75.0 * t) as u8,
-                (75.0 + 170.0 * t) as u8,
-                200,
-            );
+            let r = (252.0 - 110.0 * t) as u8;
+            let g = (118.0 + 78.0 * (1.0 - (t - 0.35).abs()).clamp(0.0, 1.0)) as u8;
+            let b = (62.0 + 188.0 * t) as u8;
+
             painter.rect_filled(
                 Rect::from_min_max(Pos2::new(x, base_y - h), Pos2::new(x + bar_w, base_y)),
-                Rounding::same(3.0),
-                color,
+                Rounding::same(bar_w * 0.45),
+                Color32::from_rgba_unmultiplied(r, g, b, 232),
+            );
+            let ref_h = (h * 0.24).clamp(2.0, 30.0);
+            painter.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(x, base_y + 3.0),
+                    Pos2::new(x + bar_w, base_y + 3.0 + ref_h),
+                ),
+                Rounding::same(bar_w * 0.45),
+                Color32::from_rgba_unmultiplied(r, g, b, 45),
             );
         }
 
         if let Some(ref meta) = self.engine.metadata {
             let title = meta.title.as_deref().unwrap_or(&meta.file_name);
             painter.text(
-                Pos2::new(rect.center().x, rect.center().y - 64.0),
+                Pos2::new(rect.center().x, rect.center().y - 104.0),
                 Align2::CENTER_CENTER,
                 title,
-                FontId::proportional(if self.pip_mode { 14.0 } else { 22.0 }),
-                Color32::WHITE,
+                FontId::proportional(if self.pip_mode { 14.0 } else { 24.0 }),
+                theme::TEXT_PRIMARY,
             );
             if !self.pip_mode {
                 let sub = format!(
-                    "{}  •  {} Hz  •  {} ch",
+                    "{}  ·  {} Hz  ·  {} ch",
                     meta.format_name.to_uppercase(),
                     meta.sample_rate,
                     meta.channels
                 );
-                painter.text(
-                    Pos2::new(rect.center().x, rect.center().y - 36.0),
-                    Align2::CENTER_CENTER,
+                let sub_galley = painter.layout_no_wrap(
                     sub,
-                    FontId::proportional(12.5),
-                    Color32::from_rgba_unmultiplied(210, 218, 235, 175),
+                    FontId::proportional(12.0),
+                    theme::TEXT_SECONDARY,
+                );
+                let pill_rect = Rect::from_center_size(
+                    Pos2::new(rect.center().x, rect.center().y - 70.0),
+                    sub_galley.size() + Vec2::new(20.0, 8.0),
+                );
+                painter.rect_filled(
+                    pill_rect,
+                    Rounding::same(10.0),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                );
+                painter.galley(
+                    pill_rect.min + Vec2::new(10.0, 4.0),
+                    sub_galley,
+                    theme::TEXT_SECONDARY,
                 );
             }
         }
     }
 
-    fn render_floating_top_bar(&mut self, ctx: &egui::Context, canvas_rect: Rect, visible: bool) {
-        if !visible {
+    fn render_floating_top_bar(&mut self, ctx: &egui::Context, canvas_rect: Rect, opacity: f32) {
+        if opacity <= 0.02 {
             return;
         }
 
         let top_rect = Rect::from_min_max(
             canvas_rect.min,
-            Pos2::new(canvas_rect.max.x, canvas_rect.min.y + 46.0),
+            Pos2::new(canvas_rect.max.x, canvas_rect.min.y + 48.0),
         );
 
         egui::Area::new(egui::Id::new("floating_top_bar"))
@@ -999,9 +1093,9 @@ impl RustyPlayerApp {
                 ui.set_min_size(top_rect.size());
                 ui.set_max_size(top_rect.size());
 
-                // Soft top vignette fade for legibility over bright video frames
+                // Smooth cinema top scrim fade for >= 7:1 title contrast over bright video scenes
                 let mut mesh = Mesh::default();
-                let top_c = Color32::from_rgba_unmultiplied(8, 10, 18, 205);
+                let top_c = theme::with_alpha(Color32::from_rgba_unmultiplied(8, 10, 18, 215), opacity);
                 let bot_c = Color32::from_rgba_unmultiplied(8, 10, 18, 0);
                 mesh.colored_vertex(top_rect.left_top(), top_c);
                 mesh.colored_vertex(top_rect.right_top(), top_c);
@@ -1164,22 +1258,22 @@ impl RustyPlayerApp {
         &mut self,
         ctx: &egui::Context,
         canvas_rect: Rect,
-        visible: bool,
+        opacity: f32,
     ) {
-        if !visible || self.engine.current_path.is_none() {
+        if opacity <= 0.02 || self.engine.current_path.is_none() {
             return;
         }
 
-        let bar_h = if self.pip_mode { 62.0 } else { 82.0 };
-        let margin_x = if self.pip_mode { 10.0 } else { 22.0 };
+        let bar_h = if self.pip_mode { 62.0 } else { 86.0 };
+        let margin_x = if self.pip_mode { 10.0 } else { 24.0 };
         let margin_bottom = if self.pip_mode { 10.0 } else { 18.0 };
-        let bar_w = (canvas_rect.width() - margin_x * 2.0).clamp(240.0, 960.0);
+        let bar_w = (canvas_rect.width() - margin_x * 2.0).clamp(240.0, 980.0);
         let bar_x = canvas_rect.center().x - bar_w * 0.5;
         let bar_y = canvas_rect.bottom() - bar_h - margin_bottom;
 
-        // Soft vignette behind the floating dock
+        // Soft bottom scrim fade behind the floating glass dock
         let fade_rect = Rect::from_min_max(
-            Pos2::new(canvas_rect.left(), canvas_rect.bottom() - bar_h - 48.0),
+            Pos2::new(canvas_rect.left(), canvas_rect.bottom() - bar_h - 54.0),
             canvas_rect.max,
         );
         egui::Area::new(egui::Id::new("bottom_vignette"))
@@ -1188,8 +1282,8 @@ impl RustyPlayerApp {
             .interactable(false)
             .show(ctx, |ui| {
                 let mut mesh = Mesh::default();
-                let top_c = Color32::from_rgba_unmultiplied(8, 10, 18, 0);
-                let bot_c = Color32::from_rgba_unmultiplied(8, 10, 18, 185);
+                let top_c = Color32::from_rgba_unmultiplied(6, 8, 16, 0);
+                let bot_c = theme::with_alpha(Color32::from_rgba_unmultiplied(6, 8, 16, 200), opacity);
                 mesh.colored_vertex(fade_rect.left_top(), top_c);
                 mesh.colored_vertex(fade_rect.right_top(), top_c);
                 mesh.colored_vertex(fade_rect.right_bottom(), bot_c);
@@ -1206,15 +1300,12 @@ impl RustyPlayerApp {
                 ui.set_width(bar_w);
 
                 let dock_frame = egui::Frame::none()
-                    .fill(Color32::from_rgba_unmultiplied(18, 22, 34, 214))
-                    .stroke(Stroke::new(
-                        1.0_f32,
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 28),
-                    ))
-                    .rounding(Rounding::same(14.0))
+                    .fill(theme::glass_dock(opacity))
+                    .stroke(Stroke::new(1.0_f32, theme::glass_border(opacity)))
+                    .rounding(Rounding::same(16.0))
                     .inner_margin(egui::Margin::symmetric(
-                        if self.pip_mode { 10.0 } else { 16.0 },
-                        if self.pip_mode { 6.0 } else { 9.0 },
+                        if self.pip_mode { 10.0 } else { 18.0 },
+                        if self.pip_mode { 6.0 } else { 10.0 },
                     ));
 
                 dock_frame.show(ui, |ui| {
@@ -1224,26 +1315,27 @@ impl RustyPlayerApp {
                         self.scrub_value = pos;
                     }
 
-                    // Row 1: Timeline Scrubber
+                    // Row 1: Custom Cinema Timeline Scrubber with hover time tooltip & smooth glow
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format_duration(self.scrub_value))
                                 .monospace()
-                                .size(11.0)
-                                .color(Color32::from_rgb(225, 230, 242)),
+                                .size(11.5)
+                                .color(theme::with_alpha(theme::TEXT_PRIMARY, opacity)),
                         );
 
-                        let slider_w = (ui.available_width() - 52.0).max(60.0);
-                        ui.spacing_mut().slider_width = slider_w;
-                        let resp = ui.add(
-                            egui::Slider::new(&mut self.scrub_value, 0.0..=dur.max(0.1))
-                                .show_value(false)
-                                .trailing_fill(true),
+                        let slider_w = (ui.available_width() - 54.0).max(60.0);
+                        let (changed, dragging, released) = custom_timeline_scrubber(
+                            ui,
+                            &mut self.scrub_value,
+                            dur.max(0.1),
+                            slider_w,
+                            opacity,
                         );
-                        if resp.drag_started() {
+                        if dragging {
                             self.is_scrubbing = true;
                         }
-                        if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
+                        if released || (changed && !dragging) {
                             self.is_scrubbing = false;
                             self.engine.seek(self.scrub_value);
                         }
@@ -1251,12 +1343,12 @@ impl RustyPlayerApp {
                         ui.label(
                             RichText::new(format_duration(dur))
                                 .monospace()
-                                .size(11.0)
-                                .color(Color32::from_rgb(165, 174, 195)),
+                                .size(11.5)
+                                .color(theme::with_alpha(theme::TEXT_SECONDARY, opacity)),
                         );
                     });
 
-                    ui.add_space(if self.pip_mode { 2.0 } else { 5.0 });
+                    ui.add_space(if self.pip_mode { 2.0 } else { 6.0 });
 
                     // Row 2: Crisp Vector Transport Controls + Boostable Volume Slider (0% - 300%)
                     ui.horizontal(|ui| {
@@ -1306,7 +1398,7 @@ impl RustyPlayerApp {
                         .on_hover_text("Play / Pause (Space)")
                         .clicked()
                         {
-                            self.engine.toggle_play_pause();
+                            self.toggle_play_with_pulse();
                         }
 
                         if !self.pip_mode {
@@ -1369,40 +1461,27 @@ impl RustyPlayerApp {
                             }
 
                             let mut pct = cfg.gain * 100.0;
-                            let prev_accent = ui.visuals().selection.bg_fill;
-                            if is_boosted {
-                                ui.visuals_mut().selection.bg_fill = Color32::from_rgb(255, 115, 50);
-                            }
-
-                            ui.spacing_mut().slider_width =
-                                if self.pip_mode { 76.0 } else { 130.0 };
-                            let resp = ui.add(
-                                egui::Slider::new(&mut pct, 0.0..=300.0)
-                                    .show_value(false)
-                                    .trailing_fill(true)
-                                    .step_by(5.0),
-                            );
-                            if resp.changed() {
+                            let vol_w = if self.pip_mode { 76.0 } else { 134.0 };
+                            if custom_volume_boost_slider(ui, &mut pct, vol_w, cfg.muted, opacity) {
                                 cfg.gain = pct / 100.0;
                                 if cfg.gain > 0.0 {
                                     cfg.muted = false;
                                 }
                             }
-                            ui.visuals_mut().selection.bg_fill = prev_accent;
 
                             let pct_color = if cfg.muted {
-                                Color32::from_rgb(130, 138, 155)
+                                theme::TEXT_MUTED
                             } else if is_boosted {
-                                Color32::from_rgb(255, 145, 70)
+                                theme::BOOST_AMBER
                             } else {
-                                Color32::from_rgb(215, 222, 238)
+                                theme::TEXT_PRIMARY
                             };
                             ui.label(
                                 RichText::new(format!("{}%", pct.round() as i32))
                                     .monospace()
                                     .size(11.5)
                                     .strong()
-                                    .color(pct_color),
+                                    .color(theme::with_alpha(pct_color, opacity)),
                             );
                         }
 
@@ -1559,13 +1638,13 @@ impl RustyPlayerApp {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::none()
-                    .fill(Color32::from_rgba_unmultiplied(18, 22, 34, 240))
+                    .fill(theme::glass_flyout())
                     .stroke(Stroke::new(
                         1.0_f32,
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 34),
                     ))
-                    .rounding(Rounding::same(12.0))
-                    .inner_margin(egui::Margin::same(10.0))
+                    .rounding(Rounding::same(14.0))
+                    .inner_margin(egui::Margin::same(12.0))
                     .show(ui, |ui| {
                         ui.set_width(w);
                         ui.horizontal(|ui| {
@@ -1637,13 +1716,13 @@ impl RustyPlayerApp {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::none()
-                    .fill(Color32::from_rgba_unmultiplied(18, 22, 34, 232))
+                    .fill(theme::glass_flyout())
                     .stroke(Stroke::new(
                         1.0_f32,
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 34),
                     ))
-                    .rounding(Rounding::same(12.0))
-                    .inner_margin(egui::Margin::same(10.0))
+                    .rounding(Rounding::same(14.0))
+                    .inner_margin(egui::Margin::same(12.0))
                     .show(ui, |ui| {
                         ui.set_width(w);
                         ui.horizontal(|ui| {
@@ -1758,6 +1837,16 @@ impl eframe::App for RustyPlayerApp {
                 || self.last_pointer_activity.elapsed() < Duration::from_millis(2200)
         };
 
+        // Smooth fade-in (150ms) and gentle fade-out (280ms) per ui-ux-pro-max motion guidelines
+        let dt = ctx.input(|i| i.unstable_dt).clamp(0.001, 0.1);
+        let target_op = if controls_visible { 1.0_f32 } else { 0.0_f32 };
+        let speed = if target_op > self.controls_opacity { 8.5 } else { 4.2 };
+        self.controls_opacity += (target_op - self.controls_opacity) * (speed * dt).min(1.0);
+        if (target_op - self.controls_opacity).abs() < 0.01 {
+            self.controls_opacity = target_op;
+        }
+        let controls_opacity = self.controls_opacity;
+
         let mut canvas_rect = Rect::NOTHING;
 
         egui::CentralPanel::default()
@@ -1795,31 +1884,72 @@ impl eframe::App for RustyPlayerApp {
                         self.toggle_fullscreen(ctx);
                     }
                 } else if resp.clicked() && self.engine.current_path.is_some() {
-                    self.engine.toggle_play_pause();
-                    self.last_pointer_activity = Instant::now();
+                    self.toggle_play_with_pulse();
                 }
 
                 if self.engine.current_path.is_none() {
-                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(canvas_rect), |ui| {
+                    // Centered Fluent Glassmorphic Hero Drop-Zone Card (ui-ux-pro-max OLED + Glassmorphism)
+                    let is_hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
+                    let card_w = (canvas_rect.width() - 48.0).clamp(320.0, 520.0);
+                    let card_h = 330.0_f32.min(canvas_rect.height() - 96.0).max(240.0);
+                    let card_rect = Rect::from_center_size(canvas_rect.center(), Vec2::new(card_w, card_h));
+
+                    // Smooth radial bloom glow behind hero card (fades seamlessly to transparent)
+                    paint_radial_glow(
+                        &painter,
+                        card_rect.center(),
+                        card_w * 0.56,
+                        Color32::from_rgba_unmultiplied(242, 104, 48, if is_hovering_files { 58 } else { 32 }),
+                    );
+                    painter.rect_filled(
+                        card_rect,
+                        Rounding::same(20.0),
+                        Color32::from_rgba_unmultiplied(16, 20, 34, 198),
+                    );
+                    painter.rect_stroke(
+                        card_rect,
+                        Rounding::same(20.0),
+                        Stroke::new(
+                            if is_hovering_files { 2.0_f32 } else { 1.0_f32 },
+                            if is_hovering_files {
+                                theme::ACCENT
+                            } else {
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 30)
+                            },
+                        ),
+                    );
+
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(card_rect), |ui| {
                         ui.vertical_centered(|ui| {
-                            ui.add_space((canvas_rect.height() * 0.34).max(40.0));
+                            ui.add_space(26.0);
+                            if let Some(ref logo) = self.logo_texture {
+                                ui.image((logo.id(), Vec2::new(72.0, 72.0)));
+                                ui.add_space(12.0);
+                            }
                             ui.label(
                                 RichText::new("Rusty Player")
-                                    .size(30.0)
+                                    .size(26.0)
                                     .strong()
-                                    .color(Color32::WHITE),
+                                    .color(theme::TEXT_PRIMARY),
                             );
-                            ui.add_space(8.0);
+                            ui.add_space(6.0);
+                            let subtitle = if is_hovering_files {
+                                "Release to play immediately"
+                            } else {
+                                "Drop any video or audio file here — fast, native Rust"
+                            };
                             ui.label(
-                                RichText::new(
-                                    "Drop any video or audio file here — fast, lightweight, built in Rust",
-                                )
-                                .size(13.0)
-                                .color(Color32::from_rgba_unmultiplied(210, 218, 236, 185)),
+                                RichText::new(subtitle)
+                                    .size(13.0)
+                                    .color(if is_hovering_files {
+                                        theme::BOOST_AMBER
+                                    } else {
+                                        theme::TEXT_SECONDARY
+                                    }),
                             );
                             ui.add_space(22.0);
                             ui.horizontal(|ui| {
-                                let total_btn_w = if cfg!(windows) { 314.0 } else { 148.0 };
+                                let total_btn_w = if cfg!(windows) { 318.0 } else { 152.0 };
                                 let pad = ((ui.available_width() - total_btn_w) * 0.5).max(0.0);
                                 ui.add_space(pad);
 
@@ -1831,9 +1961,9 @@ impl eframe::App for RustyPlayerApp {
                                                 .strong()
                                                 .color(Color32::WHITE),
                                         )
-                                        .fill(Color32::from_rgb(238, 100, 48))
-                                        .min_size(Vec2::new(148.0, 38.0))
-                                        .rounding(Rounding::same(10.0)),
+                                        .fill(theme::ACCENT)
+                                        .min_size(Vec2::new(152.0, 40.0))
+                                        .rounding(Rounding::same(11.0)),
                                     )
                                     .clicked()
                                 {
@@ -1854,11 +1984,15 @@ impl eframe::App for RustyPlayerApp {
                                                 RichText::new(btn_label)
                                                     .size(13.5)
                                                     .strong()
-                                                    .color(Color32::WHITE),
+                                                    .color(theme::TEXT_PRIMARY),
                                             )
-                                            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 24))
-                                            .min_size(Vec2::new(156.0, 38.0))
-                                            .rounding(Rounding::same(10.0)),
+                                            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 22))
+                                            .stroke(Stroke::new(
+                                                1.0_f32,
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 34),
+                                            ))
+                                            .min_size(Vec2::new(156.0, 40.0))
+                                            .rounding(Rounding::same(11.0)),
                                         )
                                         .on_hover_text(
                                             "Install Rusty Player as a Windows app & open Default Apps",
@@ -1882,6 +2016,14 @@ impl eframe::App for RustyPlayerApp {
                                     }
                                 }
                             });
+
+                            ui.add_space(20.0);
+                            // Crisp ASCII keyboard shortcut hint strip (zero missing arrow glyphs)
+                            ui.label(
+                                RichText::new("Space Play  ·  Left/Right 10s  ·  A Fit/Crop  ·  P PiP  ·  F Fullscreen")
+                                    .size(11.0)
+                                    .color(theme::TEXT_MUTED),
+                            );
                         });
                     });
                 } else if has_video {
@@ -1910,6 +2052,41 @@ impl eframe::App for RustyPlayerApp {
                     );
                 }
 
+                // Brief center micro-interaction icon pulse on Play/Pause or 10s skip (380ms fade-scale)
+                if let Some((pulse_icon, ts)) = self.center_pulse {
+                    let elapsed = ts.elapsed().as_secs_f32();
+                    if elapsed < 0.38 {
+                        let t = elapsed / 0.38;
+                        let alpha = (1.0 - t).powf(1.4);
+                        let radius = 26.0 + t * 14.0;
+                        painter.circle_filled(
+                            canvas_rect.center(),
+                            radius,
+                            Color32::from_rgba_unmultiplied(12, 16, 28, (185.0 * alpha) as u8),
+                        );
+                        painter.circle_stroke(
+                            canvas_rect.center(),
+                            radius,
+                            Stroke::new(
+                                1.2_f32,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, (60.0 * alpha) as u8),
+                            ),
+                        );
+                        let icon_r = Rect::from_center_size(
+                            canvas_rect.center(),
+                            Vec2::new(22.0, 20.0),
+                        );
+                        paint_vector_icon(
+                            &painter,
+                            icon_r,
+                            pulse_icon,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, (245.0 * alpha) as u8),
+                        );
+                    } else {
+                        self.center_pulse = None;
+                    }
+                }
+
                 if let Some((ref msg, ts)) = self.toast {
                     if ts.elapsed() < Duration::from_secs(2) {
                         let galley = painter.layout_no_wrap(
@@ -1936,13 +2113,15 @@ impl eframe::App for RustyPlayerApp {
                 }
             });
 
-        self.render_floating_top_bar(ctx, canvas_rect, controls_visible);
-        self.render_floating_bottom_controls(ctx, canvas_rect, controls_visible);
+        self.render_floating_top_bar(ctx, canvas_rect, controls_opacity);
+        self.render_floating_bottom_controls(ctx, canvas_rect, controls_opacity);
         self.render_queue_popup(ctx, canvas_rect);
         self.render_scale_popup(ctx, canvas_rect);
         self.render_update_banner(ctx, canvas_rect);
 
-        if self.engine.is_playing() {
+        let animating = (controls_opacity > 0.0 && controls_opacity < 1.0)
+            || self.center_pulse.is_some();
+        if self.engine.is_playing() || animating {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else {
             ctx.request_repaint_after(Duration::from_millis(80));
@@ -1950,7 +2129,208 @@ impl eframe::App for RustyPlayerApp {
     }
 }
 
-/// Custom vector icon button (never shows missing Unicode boxes!).
+/// Paints a soft radial gradient bloom using a triangle fan mesh (opaque-ish center -> 0 alpha edge).
+fn paint_radial_glow(painter: &egui::Painter, center: Pos2, radius: f32, center_color: Color32) {
+    let segs = 36usize;
+    let edge_color = Color32::from_rgba_unmultiplied(center_color.r(), center_color.g(), center_color.b(), 0);
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(center, center_color);
+    for i in 0..=segs {
+        let ang = (i as f32 / segs as f32) * std::f32::consts::TAU;
+        let pt = Pos2::new(center.x + radius * ang.cos(), center.y + radius * ang.sin());
+        mesh.colored_vertex(pt, edge_color);
+    }
+    for i in 1..=segs as u32 {
+        mesh.add_triangle(0, i, i + 1);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// Custom sleek cinema timeline scrubber with hover preview timestamp & smooth track expansion.
+/// Returns `(changed, is_dragging, released)`.
+fn custom_timeline_scrubber(
+    ui: &mut Ui,
+    value: &mut f64,
+    max_val: f64,
+    width: f32,
+    opacity: f32,
+) -> (bool, bool, bool) {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width.max(40.0), 20.0), Sense::click_and_drag());
+    let hovered = resp.hovered();
+    let dragging = resp.dragged();
+    let active = hovered || dragging;
+
+    let mut changed = false;
+    if (resp.clicked() || dragging) && resp.interact_pointer_pos().is_some() {
+        let px = resp.interact_pointer_pos().unwrap().x;
+        let t = ((px - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0) as f64;
+        *value = t * max_val;
+        changed = true;
+    }
+
+    let p = ui.painter();
+    let cy = rect.center().y;
+    let track_h = if active { 6.0 } else { 4.0 };
+    let track_rect = Rect::from_min_max(
+        Pos2::new(rect.left(), cy - track_h * 0.5),
+        Pos2::new(rect.right(), cy + track_h * 0.5),
+    );
+    p.rect_filled(
+        track_rect,
+        Rounding::same(track_h * 0.5),
+        theme::with_alpha(Color32::from_rgba_unmultiplied(255, 255, 255, 42), opacity),
+    );
+
+    let frac = ((*value / max_val.max(0.001)).clamp(0.0, 1.0)) as f32;
+    let fill_x = rect.left() + rect.width() * frac;
+    let fill_rect = Rect::from_min_max(
+        Pos2::new(rect.left(), cy - track_h * 0.5),
+        Pos2::new(fill_x.max(rect.left() + track_h), cy + track_h * 0.5),
+    );
+    p.rect_filled(
+        fill_rect,
+        Rounding::same(track_h * 0.5),
+        theme::with_alpha(theme::ACCENT, opacity),
+    );
+
+    // Thumb knob with soft halo when hovered/dragged
+    let knob_r = if dragging {
+        7.5
+    } else if hovered {
+        6.5
+    } else {
+        4.5
+    };
+    if active {
+        p.circle_filled(
+            Pos2::new(fill_x, cy),
+            knob_r + 3.5,
+            theme::with_alpha(Color32::from_rgba_unmultiplied(242, 104, 48, 85), opacity),
+        );
+    }
+    p.circle_filled(
+        Pos2::new(fill_x, cy),
+        knob_r,
+        theme::with_alpha(Color32::WHITE, opacity),
+    );
+
+    // Hover preview timestamp bubble floating cleanly above the cursor
+    if hovered && !dragging {
+        if let Some(hpos) = resp.hover_pos() {
+            let ht = ((hpos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0) as f64;
+            let preview_txt = format_duration(ht * max_val);
+            let galley = p.layout_no_wrap(
+                preview_txt,
+                FontId::monospace(10.5),
+                theme::TEXT_PRIMARY,
+            );
+            let tip_size = galley.size() + Vec2::new(12.0, 6.0);
+            let tip_x = hpos.x.clamp(rect.left() + tip_size.x * 0.5, rect.right() - tip_size.x * 0.5);
+            let tip_rect = Rect::from_center_size(Pos2::new(tip_x, rect.top() - 12.0), tip_size);
+            p.rect_filled(tip_rect, Rounding::same(6.0), theme::glass_flyout());
+            p.rect_stroke(
+                tip_rect,
+                Rounding::same(6.0),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
+            );
+            p.galley(tip_rect.min + Vec2::new(6.0, 3.0), galley, theme::TEXT_PRIMARY);
+        }
+    }
+
+    (changed, dragging, resp.drag_stopped())
+}
+
+/// Custom 0%–300% Volume + Audio Booster slider with subtle 100% unity notch & warm amber boost segment.
+fn custom_volume_boost_slider(
+    ui: &mut Ui,
+    pct: &mut f32,
+    width: f32,
+    muted: bool,
+    opacity: f32,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width.max(48.0), 20.0), Sense::click_and_drag());
+    let hovered = resp.hovered();
+    let dragging = resp.dragged();
+
+    let mut changed = false;
+    if (resp.clicked() || dragging) && resp.interact_pointer_pos().is_some() {
+        let px = resp.interact_pointer_pos().unwrap().x;
+        let t = ((px - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+        // Snap gently to 5% increments (and magnetic snap right at 100%)
+        let raw = (t * 300.0 / 5.0).round() * 5.0;
+        *pct = if (raw - 100.0).abs() <= 4.0 { 100.0 } else { raw };
+        changed = true;
+    }
+
+    let p = ui.painter();
+    let cy = rect.center().y;
+    let track_h = if hovered || dragging { 5.5 } else { 4.0 };
+    let track_rect = Rect::from_min_max(
+        Pos2::new(rect.left(), cy - track_h * 0.5),
+        Pos2::new(rect.right(), cy + track_h * 0.5),
+    );
+    p.rect_filled(
+        track_rect,
+        Rounding::same(track_h * 0.5),
+        theme::with_alpha(Color32::from_rgba_unmultiplied(255, 255, 255, 38), opacity),
+    );
+
+    // Subtle unity tick mark at 100% (1/3 along the 0..300% track)
+    let notch_x = rect.left() + rect.width() * (100.0 / 300.0);
+    p.line_segment(
+        [Pos2::new(notch_x, cy - 5.5), Pos2::new(notch_x, cy + 5.5)],
+        Stroke::new(
+            1.2_f32,
+            theme::with_alpha(Color32::from_rgba_unmultiplied(255, 255, 255, 95), opacity),
+        ),
+    );
+
+    let effective_pct = if muted { 0.0 } else { (*pct).clamp(0.0, 300.0) };
+    let frac = effective_pct / 300.0;
+    let fill_x = rect.left() + rect.width() * frac;
+
+    if effective_pct > 0.0 {
+        let normal_end = fill_x.min(notch_x);
+        // 0%..100% segment in clean crisp white/orange accent
+        p.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(rect.left(), cy - track_h * 0.5),
+                Pos2::new(normal_end.max(rect.left() + track_h), cy + track_h * 0.5),
+            ),
+            Rounding::same(track_h * 0.5),
+            theme::with_alpha(theme::ACCENT, opacity),
+        );
+        // 100%..300% boost segment in glowing amber-gold so boosted state is unmistakable
+        if effective_pct > 100.0 {
+            p.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(notch_x, cy - track_h * 0.5),
+                    Pos2::new(fill_x, cy + track_h * 0.5),
+                ),
+                Rounding::same(track_h * 0.5),
+                theme::with_alpha(theme::BOOST_AMBER, opacity),
+            );
+        }
+    }
+
+    let knob_r = if dragging { 6.5 } else if hovered { 5.8 } else { 4.5 };
+    p.circle_filled(
+        Pos2::new(fill_x, cy),
+        knob_r,
+        theme::with_alpha(
+            if effective_pct > 100.0 {
+                theme::BOOST_AMBER
+            } else {
+                Color32::WHITE
+            },
+            opacity,
+        ),
+    );
+
+    changed
+}
+
+/// Custom vector icon button (never shows missing Unicode boxes!) with crisp press & hover states.
 fn icon_button(
     ui: &mut Ui,
     icon: VectorIcon,
@@ -1960,23 +2340,34 @@ fn icon_button(
 ) -> Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let bg = if accent {
-        if resp.hovered() {
-            Color32::from_rgb(252, 118, 62)
+        if resp.is_pointer_button_down_on() {
+            Color32::from_rgb(212, 82, 32)
+        } else if resp.hovered() {
+            theme::ACCENT_HOVER
         } else {
-            Color32::from_rgb(238, 100, 48)
+            theme::ACCENT
         }
+    } else if resp.is_pointer_button_down_on() {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 58)
     } else if resp.hovered() {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 38)
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 16)
     };
 
     let rounding = if accent && size.x > size.y {
         Rounding::same(size.y * 0.5)
     } else {
-        Rounding::same(8.0)
+        Rounding::same(9.0)
     };
     ui.painter().rect_filled(rect, rounding, bg);
+    if resp.hovered() && !accent {
+        ui.painter().rect_stroke(
+            rect,
+            rounding,
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 42)),
+        );
+    }
 
     let icon_rect = if matches!(icon, VectorIcon::Back10 | VectorIcon::Forward10) {
         Rect::from_center_size(rect.center(), Vec2::new(22.0, 20.0))
