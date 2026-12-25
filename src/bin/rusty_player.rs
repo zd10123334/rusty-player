@@ -1855,7 +1855,12 @@ impl eframe::App for RustyPlayerApp {
                 canvas_rect = ui.available_rect_before_wrap();
                 let painter = ui.painter_at(canvas_rect);
 
-                Self::draw_gradient_background(&painter, canvas_rect);
+                if has_video {
+                    // Pure OLED cinema black letterbox/pillarbox whenever playing video
+                    painter.rect_filled(canvas_rect, Rounding::ZERO, Color32::BLACK);
+                } else {
+                    Self::draw_gradient_background(&painter, canvas_rect);
+                }
 
                 // In PiP mode, only allow dragging/clicking on the middle video area so it NEVER
                 // intercepts clicks on the floating top bar or bottom controls!

@@ -2,6 +2,11 @@
 
 All notable changes to **Rusty Player** are documented in this file.
 
+## [v1.0.4] — 2026-12-26
+
+### Fixed
+- **Pure Black Video Letterbox / Pillarbox**: When playing a video that doesn't fill the entire screen (e.g. vertical video, `4:3`, `21:9`, or `1:1` scaling), the surrounding background is now pure cinema black (`#000000`) while keeping the dark gradient backdrop on the home screen and audio visualizer stage.
+
 ## [v1.0.3] — 2026-12-25
 
 ### Enhanced (UI/UX Pro Max Polish)
