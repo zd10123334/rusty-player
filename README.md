@@ -5,9 +5,9 @@
 <h1 align="center">Rusty Player</h1>
 
 <p align="center">
-  <b>A fast, lightweight Windows Media Player alternative built in pure Rust —<br>
-  featuring a sleek gradient canvas, floating glass controls over video, a 300% Audio Booster slider, and automatic Picture-in-Picture on minimize.</b><br>
-  No Electron, no .NET runtime, no WebView2, and no Administrator prompt required to install.
+  <b>A fast, lightweight cross-platform media player built in Rust.</b><br>
+  Play video and audio with floating controls, up to 300% audio boost,
+  automatic Picture-in-Picture, and a real-time audio visualizer.
 </p>
 
 <p align="center">
@@ -35,14 +35,16 @@
 
 ---
 
-## Highlights
+## Features
 
-- **Feels Built for Windows 11, Engineered in Rust:** Pure GPU-accelerated rendering via `eframe` / `egui` over a rich midnight-indigo-to-ember gradient background — instant launch, minimal RAM usage, zero Electron or WebView2 bloat.
-- **Floating Glass Controls Over Video:** Semi-transparent rounded dock floats directly over your video and fades out after 2 seconds of mouse inactivity. Includes Play/Pause, **circular `10s` back/forward skip buttons**, playback speed (`0.5x` – `2.0x`), repeat, queue, PiP, and fullscreen.
-- **Simple 0% – 300% Audio Booster Slider:** Just drag the regular volume slider past **100%** (up to **300%**) whenever a movie, lecture, or song is too quiet. A transparent `tanh` soft-clipping limiter runs silently in the DSP pipeline so boosted audio never crackles or distorts.
-- **Automatic Picture-in-Picture (PiP) on Minimize:** Minimize the window while playing any video or audio and Rusty Player automatically pops into a compact, borderless, **Always-on-Top** PiP mini-player in the bottom-right corner. Drag anywhere to move it, or click **Back** / double-click / press `P` or `Esc` to return to the regular window.
-- **One-Click Native Windows Installer (No Admin Needed):** Download `RustyPlayer-Setup.exe` (or click **Install to Windows** inside `rusty-player.exe`) to register Rusty Player in **Windows Settings → Apps → Default Apps**, **Open with…**, **Installed Apps** (with built-in uninstaller), Start Menu, and Desktop.
-- **Live Audio Visualizer Stage:** Playing music (`MP3`, `FLAC`, `WAV`, `Ogg`, `Opus`, `M4A`) displays a smooth 32-band real-time FFT spectrum over the gradient backdrop.
+- GPU-accelerated desktop UI built with `eframe` and `egui`
+- Floating, auto-hiding playback controls over video
+- 10-second seek buttons and playback rates from `0.5x` to `2.0x`
+- Volume boost from `0%` to `300%`, with soft clipping to reduce distortion
+- Automatic borderless, always-on-top PiP mode when minimizing
+- Real-time 32-band FFT visualizer for audio
+- Native Windows installer and user-level Linux desktop integration
+- `rusty-media` CLI for inspection, frame capture, conversion, and playback
 
 ---
 
@@ -75,15 +77,15 @@
 
 ## Architecture Overview
 
-Rusty Player unifies a **GPU-rendered Rust frontend**, a **synchronized A/V playback & DSP engine**, **pure-Rust + FFmpeg decoders**, and **native Windows OS registration** into one fast codebase:
+Rusty Player combines a GPU-rendered Rust interface, a synchronized playback and DSP engine, and native platform integration:
 
 | Layer | Component | Role |
 | --- | --- | --- |
-| **Desktop GUI** | `rusty-player.exe` | GPU-rendered `egui` canvas, gradient backdrop, auto-hiding floating dock, custom vector icons, and Auto-PiP on minimize |
-| **Windows Setup** | `RustyPlayer-Setup.exe` | Standalone `.exe` embedding `rusty-player.exe` + `.ico`, HKCU Default Apps & Open With registration, post-install default-app wizard |
-| **CLI Toolkit** | `rusty-media.exe` | Terminal media `inspect` (JSON/table), frame `screenshot`, `convert` / trim / offline audio boost, and `play` |
-| **Engine & DSP** | `engine.rs` · `dsp.rs` | Synchronized wallclock & speed control, bounded 24-frame RGBA video queue, 0–300% boost + soft-clip limiter, 1024-pt Hann FFT |
-| **Decoders & Output** | `symphonia` · `rodio` · `lewton` · `gif` · FFmpeg | Pure-Rust audio & animated GIF decoding, universal FFmpeg video pipe, OpenGL texture upload & WASAPI audio output |
+| **Desktop GUI** | `rusty-player.exe` / `rusty-player` | GPU-rendered `egui` interface, floating controls, and automatic PiP |
+| **Windows Setup** | `RustyPlayer-Setup.exe` | Standalone installer that registers file associations and creates Start Menu and Desktop shortcuts |
+| **CLI Toolkit** | `rusty-media.exe` / `rusty-media` | Inspect media, capture frames, convert or trim files, apply offline audio boost, and open files in the GUI |
+| **Engine and DSP** | `engine.rs`, `dsp.rs` | Playback timing and speed, bounded video buffering, gain control, soft clipping, and FFT analysis |
+| **Decoders and output** | `symphonia`, `rodio`, `lewton`, `gif`, FFmpeg | Pure-Rust audio and GIF decoding, FFmpeg video decoding, GPU texture upload, and platform audio output |
 
 <p align="center">
   <a href="docs/ARCHITECTURE.md">
@@ -102,7 +104,7 @@ See the full deep-dive in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 | **Video & Animation** | `MP4` · `MKV` · `WebM` · `AVI` · `MOV` · `WMV` · `FLV` · `TS` · `M4V` · `MPG` · `MPEG` · `GIF` | Pure-Rust GIF + Universal FFmpeg RGBA Pipe |
 | **Audio** | `MP3` · `FLAC` · `WAV` · `Ogg Vorbis` · `Opus` · `AAC` · `M4A` · `AIFF` | Pure-Rust `symphonia` / `lewton` / `rodio` + FFmpeg fallback |
 
-All 20 extensions are automatically registered with Windows **Default Apps** and **Open with…** during installation.
+The Windows installer registers supported media extensions with **Default Apps** and **Open with…**. FFmpeg is optional for Linux and needed for video formats not handled by the built-in decoders.
 
 ---
 
@@ -135,18 +137,21 @@ Download either package from **[Releases](https://github.com/zd10123334/rusty-pl
   ```
 
 ### Option 4 — Build from Source
-Requires Rust (`stable`) and a C/GNU or MSVC linker:
+
+Install Rust stable and the platform audio/GUI development libraries listed in the
+[release workflow](.github/workflows/release-linux.yml). Then build the project:
+
 ```powershell
 git clone https://github.com/zd10123334/rusty-player.git
 cd rusty-player
 
-# Run unit & integration tests
 cargo test
-
-# Build release player + CLI
 cargo build --release --bin rusty-player --bin rusty-media
+```
 
-# Build standalone RustyPlayer-Setup.exe with rusty-player.exe embedded inside
+On Windows, build the standalone setup executable after producing `rusty-player.exe`:
+
+```powershell
 $env:RUSTY_EMBED_PLAYER_EXE = (Resolve-Path "target\release\rusty-player.exe").Path
 cargo build --release --bin RustyPlayer-Setup
 ```
@@ -194,7 +199,8 @@ rusty-media play movie.mkv
 | --- | --- |
 | [Architecture Overview](docs/ARCHITECTURE.md) | Layer-by-layer Rust internals, DSP soft-clipping math, Auto-PiP lifecycle & HKCU registration |
 | [Changelog](CHANGELOG.md) | Release history (`v1.0.0`) |
-| [Contributing & Issues](https://github.com/zd10123334/rusty-player/issues) | Bug reports, feature requests, and pull requests |
+| [Contributing](CONTRIBUTING.md) | Development setup, checks, and contribution guidance |
+| [Issues](https://github.com/zd10123334/rusty-player/issues) | Bug reports and feature requests |
 
 ---
 

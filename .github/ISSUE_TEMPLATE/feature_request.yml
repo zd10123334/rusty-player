@@ -6,6 +6,11 @@ body:
     id: idea
     attributes:
       label: Feature Description
-      description: Describe what you'd like added to Rusty Player and why it would be useful.
+      description: Describe the feature and the problem or workflow it would improve.
     validations:
       required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Example use case
+      description: Give a short example of how you would use the feature.
