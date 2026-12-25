@@ -1,8 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui::{
-    self, Align2, Color32, ColorImage, FontId, Key, Mesh, Pos2, Rect, RichText, Rounding, Sense,
-    Shape, Stroke, TextureHandle, TextureOptions, Vec2, ViewportCommand, WindowLevel,
+    self, Align2, Color32, ColorImage, FontId, Key, Mesh, Pos2, Rect, Response, RichText,
+    Rounding, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui, Vec2, ViewportCommand,
+    WindowLevel,
 };
 use rust_media::dsp::VisualizerSnapshot;
 use rust_media::engine::MediaEngine;
@@ -10,6 +11,27 @@ use rust_media::tools::{format_duration, inspect_media};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VectorIcon {
+    PipEnter,
+    PipExit,
+    FullscreenEnter,
+    FullscreenExit,
+    Close,
+    Play,
+    Pause,
+    Back5,
+    Forward5,
+    Prev,
+    Next,
+    VolumeHigh,
+    VolumeBoost,
+    VolumeMute,
+    Repeat,
+    Queue,
+    FolderOpen,
+}
 
 struct PlaylistEntry {
     path: PathBuf,
@@ -32,6 +54,7 @@ struct RustyPlayerApp {
     last_normal_size: Vec2,
     last_normal_pos: Option<Pos2>,
     pip_transition_cooldown: Option<Instant>,
+    pending_pip_restore_frames: u8,
 
     // Floating controls auto-hide state
     last_pointer_activity: Instant,
@@ -61,6 +84,7 @@ impl RustyPlayerApp {
             last_normal_size: Vec2::new(1080.0, 660.0),
             last_normal_pos: None,
             pip_transition_cooldown: None,
+            pending_pip_restore_frames: 0,
             last_pointer_activity: Instant::now(),
             last_pointer_pos: None,
             scrub_value: 0.0,
@@ -68,7 +92,7 @@ impl RustyPlayerApp {
             toast: None,
         };
 
-        // Ensure soft-clipping limiter stays silently active so boosting past 100% never crackles
+        // Keep anti-distortion soft limiter active silently whenever boosting > 100%
         {
             let mut cfg = app.engine.booster_config.lock();
             cfg.soft_limiter = true;
@@ -183,16 +207,15 @@ impl RustyPlayerApp {
         if self.pip_mode {
             return;
         }
-        // Save current normal window geometry so we can cleanly restore it later
         ctx.input(|i| {
             let vp = i.viewport();
             if let Some(rect) = vp.inner_rect {
-                if rect.width() > 520.0 && rect.height() > 340.0 {
+                if rect.width() > 540.0 && rect.height() > 360.0 {
                     self.last_normal_size = rect.size();
                 }
             }
             if let Some(outer) = vp.outer_rect {
-                if outer.min.x > -10000.0 && outer.min.y > -10000.0 {
+                if outer.min.x > -4000.0 && outer.min.y > -4000.0 && outer.min.x < 8000.0 {
                     self.last_normal_pos = Some(outer.min);
                 }
             }
@@ -202,9 +225,9 @@ impl RustyPlayerApp {
         self.is_fullscreen = false;
         self.show_queue_popup = false;
         self.pip_transition_cooldown = Some(Instant::now());
+        self.pending_pip_restore_frames = 0;
 
-        let pip_size = Vec2::new(420.0, 236.0);
-        // Position PiP neatly at the bottom-right of the primary monitor if monitor size is known
+        let pip_size = Vec2::new(430.0, 242.0);
         let monitor_size = ctx.input(|i| i.viewport().monitor_size);
 
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
@@ -227,14 +250,23 @@ impl RustyPlayerApp {
         }
         self.pip_mode = false;
         self.pip_transition_cooldown = Some(Instant::now());
+        // Apply size/position across 2 frames because Windows DWM recalculates frame bounds
+        // after Decorations(true) is restored on the first frame.
+        self.pending_pip_restore_frames = 3;
 
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
         ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(self.last_normal_size));
         if let Some(pos) = self.last_normal_pos {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+        } else if let Some(mon) = ctx.input(|i| i.viewport().monitor_size) {
+            let x = ((mon.x - self.last_normal_size.x) * 0.5).max(40.0);
+            let y = ((mon.y - self.last_normal_size.y) * 0.5).max(40.0);
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(x, y)));
         }
         ctx.send_viewport_cmd(ViewportCommand::Focus);
+        self.last_pointer_activity = Instant::now();
     }
 
     fn toggle_pip(&mut self, ctx: &egui::Context) {
@@ -254,13 +286,25 @@ impl RustyPlayerApp {
     }
 
     /// Detects when the user minimizes the main window while media is loaded/playing,
-    /// and automatically morphs the window into a borderless Always-on-Top PiP mini-player.
+    /// and automatically opens the borderless Always-on-Top PiP mini-player.
     fn check_auto_pip_on_minimize(&mut self, ctx: &egui::Context) {
+        if self.pending_pip_restore_frames > 0 && !self.pip_mode {
+            self.pending_pip_restore_frames -= 1;
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
+            ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(self.last_normal_size));
+            if let Some(pos) = self.last_normal_pos {
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+            }
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            return;
+        }
+
         if self.pip_mode || self.engine.current_path.is_none() {
             return;
         }
         if let Some(ts) = self.pip_transition_cooldown {
-            if ts.elapsed() < Duration::from_millis(600) {
+            if ts.elapsed() < Duration::from_millis(800) {
                 return;
             }
         }
@@ -271,7 +315,6 @@ impl RustyPlayerApp {
     }
 
     fn handle_input(&mut self, ctx: &egui::Context) {
-        // Drag & drop media files anywhere onto the window
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -283,7 +326,6 @@ impl RustyPlayerApp {
             self.add_files(dropped, true);
         }
 
-        // Track pointer movement to reveal floating controls smoothly
         let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
         let any_click = ctx.input(|i| i.pointer.any_down());
         if pointer_pos != self.last_pointer_pos || any_click {
@@ -312,7 +354,7 @@ impl RustyPlayerApp {
             }
             if i.key_pressed(Key::ArrowUp) {
                 let mut cfg = self.engine.booster_config.lock();
-                cfg.gain = (cfg.gain + 0.10).min(4.0);
+                cfg.gain = (cfg.gain + 0.10).min(3.0);
                 cfg.muted = false;
                 let pct = (cfg.gain * 100.0).round() as i32;
                 drop(cfg);
@@ -380,7 +422,6 @@ impl RustyPlayerApp {
     }
 
     fn draw_gradient_background(painter: &egui::Painter, rect: Rect) {
-        // Rich, smooth Windows-11 / Fluent midnight-indigo to deep-ember gradient mesh
         let top_left = Color32::from_rgb(12, 16, 28);
         let top_right = Color32::from_rgb(24, 18, 38);
         let bottom_left = Color32::from_rgb(16, 12, 24);
@@ -399,7 +440,6 @@ impl RustyPlayerApp {
     fn draw_audio_stage(&self, ui: &mut egui::Ui, rect: Rect, snap: &VisualizerSnapshot) {
         let painter = ui.painter_at(rect);
 
-        // Minimal centered title + gentle ambient spectrum bars behind floating controls
         let n = snap.spectrum_bars.len();
         let vis_w = (rect.width() * 0.65).clamp(180.0, 620.0);
         let start_x = rect.center().x - vis_w * 0.5;
@@ -471,7 +511,7 @@ impl RustyPlayerApp {
 
                 // Soft top vignette fade for legibility over bright video frames
                 let mut mesh = Mesh::default();
-                let top_c = Color32::from_rgba_unmultiplied(8, 10, 18, 195);
+                let top_c = Color32::from_rgba_unmultiplied(8, 10, 18, 205);
                 let bot_c = Color32::from_rgba_unmultiplied(8, 10, 18, 0);
                 mesh.colored_vertex(top_rect.left_top(), top_c);
                 mesh.colored_vertex(top_rect.right_top(), top_c);
@@ -482,92 +522,142 @@ impl RustyPlayerApp {
                 ui.painter().add(Shape::mesh(mesh));
 
                 egui::Frame::none()
-                    .inner_margin(egui::Margin::symmetric(14.0, 8.0))
+                    .inner_margin(egui::Margin::symmetric(12.0, 8.0))
                     .show(ui, |ui| {
                         ui.horizontal_centered(|ui| {
                             if self.pip_mode {
-                                // Drag handle area in borderless PiP mode
+                                // Left: PiP badge + draggable title bar (reserve right space for buttons!)
                                 let title = self
                                     .engine
                                     .metadata
                                     .as_ref()
-                                    .map(|m| m.file_name.as_str())
-                                    .unwrap_or("Rusty Player");
-                                let drag_resp = ui.add(
-                                    egui::Label::new(
-                                        RichText::new(title)
-                                            .size(12.0)
-                                            .strong()
-                                            .color(Color32::from_rgba_unmultiplied(240, 244, 255, 230)),
-                                    )
-                                    .truncate()
-                                    .sense(Sense::drag()),
+                                    .map(|m| m.file_name.clone())
+                                    .unwrap_or_else(|| "Rusty Player".to_string());
+
+                                let right_buttons_w = 108.0;
+                                let drag_w = (ui.available_width() - right_buttons_w).max(60.0);
+                                let (drag_rect, drag_resp) = ui.allocate_exact_size(
+                                    Vec2::new(drag_w, 28.0),
+                                    Sense::click_and_drag(),
                                 );
                                 if drag_resp.drag_started() {
                                     ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                                 }
+                                if drag_resp.double_clicked() {
+                                    self.exit_pip(ctx);
+                                }
+
+                                // Draw crisp small PiP glyph + title inside drag strip
+                                let p = ui.painter_at(drag_rect);
+                                let icon_r = Rect::from_min_size(
+                                    Pos2::new(drag_rect.left() + 2.0, drag_rect.center().y - 7.0),
+                                    Vec2::new(16.0, 14.0),
+                                );
+                                paint_vector_icon(
+                                    &p,
+                                    icon_r,
+                                    VectorIcon::PipEnter,
+                                    Color32::from_rgb(255, 130, 65),
+                                );
+                                let text_pos = Pos2::new(icon_r.right() + 7.0, drag_rect.center().y);
+                                p.text(
+                                    text_pos,
+                                    Align2::LEFT_CENTER,
+                                    title,
+                                    FontId::proportional(12.0),
+                                    Color32::from_rgba_unmultiplied(242, 246, 255, 235),
+                                );
 
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .add(glass_icon_button("✕", 24.0))
-                                            .on_hover_text("Close")
-                                            .clicked()
+                                        if icon_button(
+                                            ui,
+                                            VectorIcon::Close,
+                                            Vec2::new(28.0, 26.0),
+                                            false,
+                                            Color32::WHITE,
+                                        )
+                                        .on_hover_text("Close Rusty Player")
+                                        .clicked()
                                         {
                                             ctx.send_viewport_cmd(ViewportCommand::Close);
                                         }
-                                        if ui
-                                            .add(glass_icon_button("⤢", 24.0))
-                                            .on_hover_text("Return to Full Window (P)")
-                                            .clicked()
+
+                                        if icon_pill_button(
+                                            ui,
+                                            VectorIcon::PipExit,
+                                            "Back",
+                                            Color32::WHITE,
+                                            true,
+                                        )
+                                        .on_hover_text("Back to Regular Window (P / Esc)")
+                                        .clicked()
                                         {
                                             self.exit_pip(ctx);
                                         }
                                     },
                                 );
                             } else {
-                                if ui
-                                    .add(glass_pill_button("📂 Open"))
-                                    .on_hover_text("Open video or audio file")
-                                    .clicked()
+                                if icon_pill_button(
+                                    ui,
+                                    VectorIcon::FolderOpen,
+                                    "Open",
+                                    Color32::WHITE,
+                                    false,
+                                )
+                                .on_hover_text("Open video or audio file")
+                                .clicked()
                                 {
                                     self.open_files_dialog();
                                 }
 
                                 if let Some(ref meta) = self.engine.metadata {
                                     ui.add_space(6.0);
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&meta.file_name)
-                                                .size(13.0)
-                                                .color(Color32::from_rgba_unmultiplied(
-                                                    235, 240, 250, 220,
-                                                )),
-                                        )
-                                        .truncate(),
-                                    );
+                                    let max_title_w = (ui.available_width() - 150.0).max(80.0);
+                                    ui.allocate_ui(Vec2::new(max_title_w, 26.0), |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&meta.file_name)
+                                                    .size(13.0)
+                                                    .color(Color32::from_rgba_unmultiplied(
+                                                        235, 240, 250, 220,
+                                                    )),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
                                 }
 
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .add(glass_pill_button("⧉ PiP"))
-                                            .on_hover_text(
-                                                "Picture-in-Picture (also opens automatically when minimized)",
-                                            )
-                                            .clicked()
+                                        if icon_pill_button(
+                                            ui,
+                                            VectorIcon::PipEnter,
+                                            "PiP",
+                                            Color32::WHITE,
+                                            false,
+                                        )
+                                        .on_hover_text(
+                                            "Picture-in-Picture (also opens automatically when minimized)",
+                                        )
+                                        .clicked()
                                         {
                                             self.enter_pip(ctx);
                                         }
 
                                         if !self.playlist.is_empty() {
-                                            let q_label = format!("☰ {}", self.playlist.len());
-                                            if ui
-                                                .add(glass_pill_button(&q_label))
-                                                .on_hover_text("Toggle Play Queue")
-                                                .clicked()
+                                            let q_label = format!("{}", self.playlist.len());
+                                            if icon_pill_button(
+                                                ui,
+                                                VectorIcon::Queue,
+                                                &q_label,
+                                                Color32::WHITE,
+                                                self.show_queue_popup,
+                                            )
+                                            .on_hover_text("Toggle Play Queue")
+                                            .clicked()
                                             {
                                                 self.show_queue_popup = !self.show_queue_popup;
                                             }
@@ -597,7 +687,7 @@ impl RustyPlayerApp {
         let bar_x = canvas_rect.center().x - bar_w * 0.5;
         let bar_y = canvas_rect.bottom() - bar_h - margin_bottom;
 
-        // Subtle gradient shadow behind floating dock so controls stay crisp over any video scene
+        // Soft vignette behind the floating dock
         let fade_rect = Rect::from_min_max(
             Pos2::new(canvas_rect.left(), canvas_rect.bottom() - bar_h - 48.0),
             canvas_rect.max,
@@ -626,7 +716,7 @@ impl RustyPlayerApp {
                 ui.set_width(bar_w);
 
                 let dock_frame = egui::Frame::none()
-                    .fill(Color32::from_rgba_unmultiplied(18, 22, 34, 212))
+                    .fill(Color32::from_rgba_unmultiplied(18, 22, 34, 214))
                     .stroke(Stroke::new(
                         1.0_f32,
                         Color32::from_rgba_unmultiplied(255, 255, 255, 28),
@@ -644,7 +734,7 @@ impl RustyPlayerApp {
                         self.scrub_value = pos;
                     }
 
-                    // Row 1: Smooth Seek Timeline
+                    // Row 1: Timeline Scrubber
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format_duration(self.scrub_value))
@@ -678,62 +768,81 @@ impl RustyPlayerApp {
 
                     ui.add_space(if self.pip_mode { 2.0 } else { 5.0 });
 
-                    // Row 2: Clean Windows-Player Controls + Simple Boostable Volume Slider (0% - 300%)
+                    // Row 2: Crisp Vector Transport Controls + Boostable Volume Slider (0% - 300%)
                     ui.horizontal(|ui| {
                         if !self.pip_mode && self.playlist.len() > 1 {
-                            if ui
-                                .add(glass_icon_button("⏮", 28.0))
-                                .on_hover_text("Previous")
-                                .clicked()
+                            if icon_button(
+                                ui,
+                                VectorIcon::Prev,
+                                Vec2::new(28.0, 28.0),
+                                false,
+                                Color32::WHITE,
+                            )
+                            .on_hover_text("Previous")
+                            .clicked()
                             {
                                 self.play_prev();
                             }
                         }
 
                         if !self.pip_mode {
-                            if ui
-                                .add(glass_icon_button("↺", 28.0))
-                                .on_hover_text("Back 5s (←)")
-                                .clicked()
+                            if icon_button(
+                                ui,
+                                VectorIcon::Back5,
+                                Vec2::new(28.0, 28.0),
+                                false,
+                                Color32::WHITE,
+                            )
+                            .on_hover_text("Back 5s (←)")
+                            .clicked()
                             {
                                 self.engine.seek((pos - 5.0).max(0.0));
                             }
                         }
 
-                        let play_symbol = if self.engine.is_playing() { "⏸" } else { "▶" };
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(play_symbol)
-                                        .size(14.0)
-                                        .strong()
-                                        .color(Color32::WHITE),
-                                )
-                                .fill(Color32::from_rgb(238, 100, 48))
-                                .min_size(Vec2::new(36.0, 28.0))
-                                .rounding(Rounding::same(14.0)),
-                            )
-                            .on_hover_text("Play / Pause (Space)")
-                            .clicked()
+                        let play_icon = if self.engine.is_playing() {
+                            VectorIcon::Pause
+                        } else {
+                            VectorIcon::Play
+                        };
+                        if icon_button(
+                            ui,
+                            play_icon,
+                            Vec2::new(36.0, 28.0),
+                            true,
+                            Color32::WHITE,
+                        )
+                        .on_hover_text("Play / Pause (Space)")
+                        .clicked()
                         {
                             self.engine.toggle_play_pause();
                         }
 
                         if !self.pip_mode {
-                            if ui
-                                .add(glass_icon_button("↻", 28.0))
-                                .on_hover_text("Forward 5s (→)")
-                                .clicked()
+                            if icon_button(
+                                ui,
+                                VectorIcon::Forward5,
+                                Vec2::new(28.0, 28.0),
+                                false,
+                                Color32::WHITE,
+                            )
+                            .on_hover_text("Forward 5s (→)")
+                            .clicked()
                             {
                                 self.engine.seek((pos + 5.0).min(dur.max(pos + 5.0)));
                             }
                         }
 
                         if !self.pip_mode && self.playlist.len() > 1 {
-                            if ui
-                                .add(glass_icon_button("⏭", 28.0))
-                                .on_hover_text("Next")
-                                .clicked()
+                            if icon_button(
+                                ui,
+                                VectorIcon::Next,
+                                Vec2::new(28.0, 28.0),
+                                false,
+                                Color32::WHITE,
+                            )
+                            .on_hover_text("Next")
+                            .clicked()
                             {
                                 self.play_next();
                             }
@@ -741,24 +850,26 @@ impl RustyPlayerApp {
 
                         ui.add_space(6.0);
 
-                        // Simple Volume Slider that smoothly boosts past 100% up to 300%
+                        // Volume Slider going smoothly past 100% up to 300%
                         {
                             let mut cfg = self.engine.booster_config.lock();
                             let pct_i = (cfg.gain * 100.0).round() as i32;
                             let is_boosted = !cfg.muted && pct_i > 100;
 
                             let vol_icon = if cfg.muted || pct_i == 0 {
-                                "🔇"
+                                VectorIcon::VolumeMute
                             } else if is_boosted {
-                                "🔊"
-                            } else if pct_i < 50 {
-                                "🔉"
+                                VectorIcon::VolumeBoost
                             } else {
-                                "🔊"
+                                VectorIcon::VolumeHigh
+                            };
+                            let vol_color = if is_boosted {
+                                Color32::from_rgb(255, 145, 70)
+                            } else {
+                                Color32::WHITE
                             };
 
-                            if ui
-                                .add(glass_icon_button(vol_icon, 26.0))
+                            if icon_button(ui, vol_icon, Vec2::new(28.0, 26.0), false, vol_color)
                                 .on_hover_text("Mute / Unmute (M)")
                                 .clicked()
                             {
@@ -768,7 +879,6 @@ impl RustyPlayerApp {
                             let mut pct = cfg.gain * 100.0;
                             let prev_accent = ui.visuals().selection.bg_fill;
                             if is_boosted {
-                                // Shift slider accent to warm ember orange when boosted > 100%
                                 ui.visuals_mut().selection.bg_fill = Color32::from_rgb(255, 115, 50);
                             }
 
@@ -804,30 +914,49 @@ impl RustyPlayerApp {
                             );
                         }
 
-                        // Right-aligned Speed, Loop, PiP & Fullscreen controls
+                        // Right-aligned controls
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if self.pip_mode {
-                                if ui
-                                    .add(glass_icon_button("⤢", 26.0))
-                                    .on_hover_text("Expand to Full Window")
-                                    .clicked()
+                                if icon_button(
+                                    ui,
+                                    VectorIcon::PipExit,
+                                    Vec2::new(28.0, 26.0),
+                                    true,
+                                    Color32::WHITE,
+                                )
+                                .on_hover_text("Back to Regular Window (P / Esc)")
+                                .clicked()
                                 {
                                     self.exit_pip(ctx);
                                 }
                             } else {
-                                let fs_icon = if self.is_fullscreen { "⤡" } else { "⛶" };
-                                if ui
-                                    .add(glass_icon_button(fs_icon, 28.0))
-                                    .on_hover_text("Fullscreen (F)")
-                                    .clicked()
+                                let fs_icon = if self.is_fullscreen {
+                                    VectorIcon::FullscreenExit
+                                } else {
+                                    VectorIcon::FullscreenEnter
+                                };
+                                if icon_button(
+                                    ui,
+                                    fs_icon,
+                                    Vec2::new(28.0, 28.0),
+                                    false,
+                                    Color32::WHITE,
+                                )
+                                .on_hover_text("Fullscreen (F)")
+                                .clicked()
                                 {
                                     self.toggle_fullscreen(ctx);
                                 }
 
-                                if ui
-                                    .add(glass_icon_button("⧉", 28.0))
-                                    .on_hover_text("Picture-in-Picture (P)")
-                                    .clicked()
+                                if icon_button(
+                                    ui,
+                                    VectorIcon::PipEnter,
+                                    Vec2::new(28.0, 28.0),
+                                    false,
+                                    Color32::WHITE,
+                                )
+                                .on_hover_text("Picture-in-Picture (P)")
+                                .clicked()
                                 {
                                     self.enter_pip(ctx);
                                 }
@@ -835,24 +964,21 @@ impl RustyPlayerApp {
                                 let loop_col = if self.engine.loop_playback {
                                     Color32::from_rgb(255, 135, 70)
                                 } else {
-                                    Color32::from_rgb(185, 192, 210)
+                                    Color32::from_rgb(200, 206, 222)
                                 };
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new("🔁").color(loop_col))
-                                            .fill(Color32::from_rgba_unmultiplied(
-                                                255, 255, 255, 14,
-                                            ))
-                                            .min_size(Vec2::new(28.0, 26.0))
-                                            .rounding(Rounding::same(8.0)),
-                                    )
-                                    .on_hover_text("Repeat Track")
-                                    .clicked()
+                                if icon_button(
+                                    ui,
+                                    VectorIcon::Repeat,
+                                    Vec2::new(28.0, 28.0),
+                                    false,
+                                    loop_col,
+                                )
+                                .on_hover_text("Repeat Track")
+                                .clicked()
                                 {
                                     self.engine.loop_playback = !self.engine.loop_playback;
                                 }
 
-                                // Compact Speed button that cycles clean presets (1x -> 1.25x -> 1.5x -> 2x -> 0.5x -> 0.75x)
                                 let spd = self.engine.playback_speed();
                                 let spd_label = if (spd - 1.0).abs() < 0.01 {
                                     "1x".to_string()
@@ -863,7 +989,17 @@ impl RustyPlayerApp {
                                         .to_string()
                                 };
                                 if ui
-                                    .add(glass_pill_button(&spd_label))
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(spd_label)
+                                                .size(11.5)
+                                                .strong()
+                                                .color(Color32::WHITE),
+                                        )
+                                        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 18))
+                                        .min_size(Vec2::new(34.0, 26.0))
+                                        .rounding(Rounding::same(8.0)),
+                                    )
                                     .on_hover_text("Click to change playback speed")
                                     .clicked()
                                 {
@@ -907,7 +1043,15 @@ impl RustyPlayerApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.small_button("✕").clicked() {
+                                    if icon_button(
+                                        ui,
+                                        VectorIcon::Close,
+                                        Vec2::new(22.0, 22.0),
+                                        false,
+                                        Color32::WHITE,
+                                    )
+                                    .clicked()
+                                    {
                                         self.show_queue_popup = false;
                                     }
                                     if ui.small_button("+ Add").clicked() {
@@ -924,7 +1068,7 @@ impl RustyPlayerApp {
                                 for (i, entry) in self.playlist.iter().enumerate() {
                                     let active = self.current_index == Some(i);
                                     let label = if active {
-                                        format!("▶ {}", entry.title)
+                                        format!("> {}", entry.title)
                                     } else {
                                         entry.title.clone()
                                     };
@@ -990,13 +1134,17 @@ impl eframe::App for RustyPlayerApp {
             .map(|m| m.has_video)
             .unwrap_or(false);
 
-        // Show floating controls when hovering, paused, scrubbing, audio-only, or queue open;
-        // auto-hide smoothly after 2.2 seconds of mouse inactivity during video playback.
-        let controls_visible = !has_video
-            || !self.engine.is_playing()
-            || self.is_scrubbing
-            || self.show_queue_popup
-            || self.last_pointer_activity.elapsed() < Duration::from_millis(2200);
+        let pointer_in_window = ctx.input(|i| i.pointer.hover_pos().is_some());
+        let controls_visible = if self.pip_mode {
+            // In PiP, show controls cleanly whenever hovered or paused so Back/Play are always easy to hit
+            pointer_in_window || !self.engine.is_playing() || self.is_scrubbing
+        } else {
+            !has_video
+                || !self.engine.is_playing()
+                || self.is_scrubbing
+                || self.show_queue_popup
+                || self.last_pointer_activity.elapsed() < Duration::from_millis(2200)
+        };
 
         let mut canvas_rect = Rect::NOTHING;
 
@@ -1006,15 +1154,25 @@ impl eframe::App for RustyPlayerApp {
                 canvas_rect = ui.available_rect_before_wrap();
                 let painter = ui.painter_at(canvas_rect);
 
-                // Smooth gradient background
                 Self::draw_gradient_background(&painter, canvas_rect);
+
+                // In PiP mode, only allow dragging/clicking on the middle video area so it NEVER
+                // intercepts clicks on the floating top bar or bottom controls!
+                let interact_rect = if self.pip_mode && controls_visible {
+                    Rect::from_min_max(
+                        Pos2::new(canvas_rect.left(), (canvas_rect.top() + 46.0).min(canvas_rect.bottom())),
+                        Pos2::new(canvas_rect.right(), (canvas_rect.bottom() - 74.0).max(canvas_rect.top() + 46.0)),
+                    )
+                } else {
+                    canvas_rect
+                };
 
                 let sense = if self.pip_mode {
                     Sense::click_and_drag()
                 } else {
                     Sense::click()
                 };
-                let resp = ui.allocate_rect(canvas_rect, sense);
+                let resp = ui.interact(interact_rect, egui::Id::new("video_canvas"), sense);
 
                 if self.pip_mode && resp.drag_started() {
                     ctx.send_viewport_cmd(ViewportCommand::StartDrag);
@@ -1030,13 +1188,12 @@ impl eframe::App for RustyPlayerApp {
                 }
 
                 if self.engine.current_path.is_none() {
-                    // Clean, minimal empty state directly over the gradient
                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(canvas_rect), |ui| {
                         ui.vertical_centered(|ui| {
                             ui.add_space((canvas_rect.height() * 0.34).max(40.0));
                             ui.label(
-                                RichText::new("▶  Rusty Player")
-                                    .size(28.0)
+                                RichText::new("Rusty Player")
+                                    .size(30.0)
                                     .strong()
                                     .color(Color32::WHITE),
                             );
@@ -1085,19 +1242,17 @@ impl eframe::App for RustyPlayerApp {
                     self.draw_audio_stage(ui, canvas_rect, &snap);
                 }
 
-                // Subtle PiP border stroke so the floating borderless window looks crisp
                 if self.pip_mode {
                     painter.rect_stroke(
                         canvas_rect,
                         Rounding::ZERO,
                         Stroke::new(
                             1.5_f32,
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 45),
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 50),
                         ),
                     );
                 }
 
-                // Minimal floating toast pill (top-center)
                 if let Some((ref msg, ts)) = self.toast {
                     if ts.elapsed() < Duration::from_secs(2) {
                         let galley = painter.layout_no_wrap(
@@ -1124,7 +1279,6 @@ impl eframe::App for RustyPlayerApp {
                 }
             });
 
-        // Floating overlays rendered directly over the video/gradient canvas
         self.render_floating_top_bar(ctx, canvas_rect, controls_visible);
         self.render_floating_bottom_controls(ctx, canvas_rect, controls_visible);
         self.render_queue_popup(ctx, canvas_rect);
@@ -1137,17 +1291,323 @@ impl eframe::App for RustyPlayerApp {
     }
 }
 
-fn glass_icon_button(symbol: &str, size: f32) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(symbol).size(13.0).color(Color32::WHITE))
-        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 16))
-        .min_size(Vec2::new(size, size.min(28.0)))
-        .rounding(Rounding::same(8.0))
+/// Custom vector icon button (never shows missing Unicode boxes!).
+fn icon_button(
+    ui: &mut Ui,
+    icon: VectorIcon,
+    size: Vec2,
+    accent: bool,
+    fg: Color32,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let bg = if accent {
+        if resp.hovered() {
+            Color32::from_rgb(252, 118, 62)
+        } else {
+            Color32::from_rgb(238, 100, 48)
+        }
+    } else if resp.hovered() {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+    };
+
+    let rounding = if accent && size.x > size.y {
+        Rounding::same(size.y * 0.5)
+    } else {
+        Rounding::same(8.0)
+    };
+    ui.painter().rect_filled(rect, rounding, bg);
+
+    let icon_rect = Rect::from_center_size(rect.center(), Vec2::new(15.0, 14.0));
+    paint_vector_icon(ui.painter(), icon_rect, icon, fg);
+    resp
 }
 
-fn glass_pill_button(text: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).size(12.0).color(Color32::WHITE))
-        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 20))
-        .rounding(Rounding::same(8.0))
+/// Custom vector icon + crisp text pill button.
+fn icon_pill_button(
+    ui: &mut Ui,
+    icon: VectorIcon,
+    label: &str,
+    fg: Color32,
+    accent: bool,
+) -> Response {
+    let font = FontId::proportional(12.0);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
+    let total_w = 10.0 + 16.0 + 6.0 + galley.size().x + 10.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(total_w, 26.0), Sense::click());
+
+    let bg = if accent {
+        if resp.hovered() {
+            Color32::from_rgb(252, 118, 62)
+        } else {
+            Color32::from_rgb(238, 100, 48)
+        }
+    } else if resp.hovered() {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 46)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+    };
+    ui.painter().rect_filled(rect, Rounding::same(8.0), bg);
+
+    let icon_rect = Rect::from_min_size(
+        Pos2::new(rect.left() + 9.0, rect.center().y - 6.5),
+        Vec2::new(15.0, 13.0),
+    );
+    paint_vector_icon(ui.painter(), icon_rect, icon, fg);
+    ui.painter().galley(
+        Pos2::new(icon_rect.right() + 6.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        fg,
+    );
+    resp
+}
+
+/// Draws crisp vector UI icons using egui's Painter (zero font-glyph dependency).
+fn paint_vector_icon(p: &egui::Painter, r: Rect, icon: VectorIcon, color: Color32) {
+    let stroke = Stroke::new(1.6_f32, color);
+    let thin = Stroke::new(1.3_f32, color);
+
+    match icon {
+        VectorIcon::PipEnter => {
+            // Outer monitor/screen rectangle + filled inset mini PiP screen in bottom-right
+            p.rect_stroke(r, Rounding::same(2.0), thin);
+            let pip_box = Rect::from_min_max(
+                Pos2::new(r.left() + r.width() * 0.44, r.top() + r.height() * 0.44),
+                Pos2::new(r.right() - 2.0, r.bottom() - 2.0),
+            );
+            p.rect_filled(pip_box, Rounding::same(1.5), color);
+        }
+        VectorIcon::PipExit => {
+            // Outer frame + arrow pointing back up-left out of the corner PiP box
+            p.rect_stroke(r, Rounding::same(2.0), thin);
+            let tip = Pos2::new(r.left() + 3.5, r.top() + 3.5);
+            let tail = Pos2::new(r.right() - 3.5, r.bottom() - 3.5);
+            p.line_segment([tail, tip], stroke);
+            p.line_segment([tip, Pos2::new(tip.x + 4.5, tip.y)], stroke);
+            p.line_segment([tip, Pos2::new(tip.x, tip.y + 4.5)], stroke);
+        }
+        VectorIcon::FullscreenEnter => {
+            let l = r.left() + 1.5;
+            let t = r.top() + 1.5;
+            let ri = r.right() - 1.5;
+            let b = r.bottom() - 1.5;
+            let arm = 4.0;
+            // Four outward corners
+            p.line_segment([Pos2::new(l, t + arm), Pos2::new(l, t)], stroke);
+            p.line_segment([Pos2::new(l, t), Pos2::new(l + arm, t)], stroke);
+
+            p.line_segment([Pos2::new(ri - arm, t), Pos2::new(ri, t)], stroke);
+            p.line_segment([Pos2::new(ri, t), Pos2::new(ri, t + arm)], stroke);
+
+            p.line_segment([Pos2::new(l, b - arm), Pos2::new(l, b)], stroke);
+            p.line_segment([Pos2::new(l, b), Pos2::new(l + arm, b)], stroke);
+
+            p.line_segment([Pos2::new(ri - arm, b), Pos2::new(ri, b)], stroke);
+            p.line_segment([Pos2::new(ri, b), Pos2::new(ri, b - arm)], stroke);
+        }
+        VectorIcon::FullscreenExit => {
+            let c = r.center();
+            let d = 2.0;
+            let arm = 3.5;
+            // Four inward corners
+            p.line_segment([Pos2::new(c.x - d - arm, c.y - d), Pos2::new(c.x - d, c.y - d)], stroke);
+            p.line_segment([Pos2::new(c.x - d, c.y - d - arm), Pos2::new(c.x - d, c.y - d)], stroke);
+
+            p.line_segment([Pos2::new(c.x + d + arm, c.y - d), Pos2::new(c.x + d, c.y - d)], stroke);
+            p.line_segment([Pos2::new(c.x + d, c.y - d - arm), Pos2::new(c.x + d, c.y - d)], stroke);
+
+            p.line_segment([Pos2::new(c.x - d - arm, c.y + d), Pos2::new(c.x - d, c.y + d)], stroke);
+            p.line_segment([Pos2::new(c.x - d, c.y + d + arm), Pos2::new(c.x - d, c.y + d)], stroke);
+
+            p.line_segment([Pos2::new(c.x + d + arm, c.y + d), Pos2::new(c.x + d, c.y + d)], stroke);
+            p.line_segment([Pos2::new(c.x + d, c.y + d + arm), Pos2::new(c.x + d, c.y + d)], stroke);
+        }
+        VectorIcon::Close => {
+            let inset = 3.0;
+            p.line_segment(
+                [
+                    Pos2::new(r.left() + inset, r.top() + inset),
+                    Pos2::new(r.right() - inset, r.bottom() - inset),
+                ],
+                stroke,
+            );
+            p.line_segment(
+                [
+                    Pos2::new(r.right() - inset, r.top() + inset),
+                    Pos2::new(r.left() + inset, r.bottom() - inset),
+                ],
+                stroke,
+            );
+        }
+        VectorIcon::Play => {
+            let pts = vec![
+                Pos2::new(r.left() + 4.0, r.top() + 1.5),
+                Pos2::new(r.right() - 2.5, r.center().y),
+                Pos2::new(r.left() + 4.0, r.bottom() - 1.5),
+            ];
+            p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        VectorIcon::Pause => {
+            let bar_w = 3.2;
+            let h = r.height() - 3.0;
+            let top = r.top() + 1.5;
+            p.rect_filled(
+                Rect::from_min_size(Pos2::new(r.center().x - 4.5, top), Vec2::new(bar_w, h)),
+                Rounding::same(1.0),
+                color,
+            );
+            p.rect_filled(
+                Rect::from_min_size(Pos2::new(r.center().x + 1.3, top), Vec2::new(bar_w, h)),
+                Rounding::same(1.0),
+                color,
+            );
+        }
+        VectorIcon::Back5 => {
+            // Double left chevron <<
+            let cy = r.center().y;
+            let x1 = r.center().x - 0.5;
+            let x2 = r.center().x + 4.5;
+            p.line_segment([Pos2::new(x1, r.top() + 2.5), Pos2::new(x1 - 4.0, cy)], stroke);
+            p.line_segment([Pos2::new(x1 - 4.0, cy), Pos2::new(x1, r.bottom() - 2.5)], stroke);
+            p.line_segment([Pos2::new(x2, r.top() + 2.5), Pos2::new(x2 - 4.0, cy)], stroke);
+            p.line_segment([Pos2::new(x2 - 4.0, cy), Pos2::new(x2, r.bottom() - 2.5)], stroke);
+        }
+        VectorIcon::Forward5 => {
+            // Double right chevron >>
+            let cy = r.center().y;
+            let x1 = r.center().x - 4.5;
+            let x2 = r.center().x + 0.5;
+            p.line_segment([Pos2::new(x1, r.top() + 2.5), Pos2::new(x1 + 4.0, cy)], stroke);
+            p.line_segment([Pos2::new(x1 + 4.0, cy), Pos2::new(x1, r.bottom() - 2.5)], stroke);
+            p.line_segment([Pos2::new(x2, r.top() + 2.5), Pos2::new(x2 + 4.0, cy)], stroke);
+            p.line_segment([Pos2::new(x2 + 4.0, cy), Pos2::new(x2, r.bottom() - 2.5)], stroke);
+        }
+        VectorIcon::Prev => {
+            p.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(r.left() + 2.5, r.top() + 2.0),
+                    Pos2::new(r.left() + 4.5, r.bottom() - 2.0),
+                ),
+                Rounding::ZERO,
+                color,
+            );
+            let pts = vec![
+                Pos2::new(r.right() - 2.5, r.top() + 2.0),
+                Pos2::new(r.left() + 5.5, r.center().y),
+                Pos2::new(r.right() - 2.5, r.bottom() - 2.0),
+            ];
+            p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        VectorIcon::Next => {
+            p.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(r.right() - 4.5, r.top() + 2.0),
+                    Pos2::new(r.right() - 2.5, r.bottom() - 2.0),
+                ),
+                Rounding::ZERO,
+                color,
+            );
+            let pts = vec![
+                Pos2::new(r.left() + 2.5, r.top() + 2.0),
+                Pos2::new(r.right() - 5.5, r.center().y),
+                Pos2::new(r.left() + 2.5, r.bottom() - 2.0),
+            ];
+            p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        VectorIcon::VolumeHigh | VectorIcon::VolumeBoost | VectorIcon::VolumeMute => {
+            // Speaker cone
+            let cy = r.center().y;
+            let cone = vec![
+                Pos2::new(r.left() + 1.5, cy - 2.5),
+                Pos2::new(r.left() + 4.5, cy - 2.5),
+                Pos2::new(r.left() + 8.0, cy - 5.2),
+                Pos2::new(r.left() + 8.0, cy + 5.2),
+                Pos2::new(r.left() + 4.5, cy + 2.5),
+                Pos2::new(r.left() + 1.5, cy + 2.5),
+            ];
+            p.add(Shape::convex_polygon(cone, color, Stroke::NONE));
+
+            match icon {
+                VectorIcon::VolumeMute => {
+                    p.line_segment(
+                        [Pos2::new(r.left() + 10.0, cy - 3.0), Pos2::new(r.right() - 1.0, cy + 3.0)],
+                        thin,
+                    );
+                    p.line_segment(
+                        [Pos2::new(r.right() - 1.0, cy - 3.0), Pos2::new(r.left() + 10.0, cy + 3.0)],
+                        thin,
+                    );
+                }
+                VectorIcon::VolumeHigh => {
+                    p.line_segment(
+                        [Pos2::new(r.left() + 10.5, cy - 3.0), Pos2::new(r.left() + 10.5, cy + 3.0)],
+                        thin,
+                    );
+                    p.line_segment(
+                        [Pos2::new(r.left() + 13.0, cy - 4.8), Pos2::new(r.left() + 13.0, cy + 4.8)],
+                        thin,
+                    );
+                }
+                VectorIcon::VolumeBoost => {
+                    // Sound waves + '+' boost indicator
+                    p.line_segment(
+                        [Pos2::new(r.left() + 10.0, cy), Pos2::new(r.right() - 0.5, cy)],
+                        stroke,
+                    );
+                    p.line_segment(
+                        [
+                            Pos2::new(r.left() + 12.2, cy - 2.6),
+                            Pos2::new(r.left() + 12.2, cy + 2.6),
+                        ],
+                        stroke,
+                    );
+                }
+                _ => {}
+            }
+        }
+        VectorIcon::Repeat => {
+            let inset_r = r.shrink2(Vec2::new(1.5, 2.0));
+            p.rect_stroke(inset_r, Rounding::same(3.0), thin);
+            let tip = Pos2::new(inset_r.right() - 1.0, inset_r.top());
+            p.line_segment([tip, Pos2::new(tip.x - 3.0, tip.y - 2.2)], thin);
+            p.line_segment([tip, Pos2::new(tip.x - 3.0, tip.y + 2.2)], thin);
+        }
+        VectorIcon::Queue => {
+            for idx in 0..3 {
+                let y = r.top() + 2.5 + idx as f32 * 4.0;
+                p.line_segment([Pos2::new(r.left() + 1.5, y), Pos2::new(r.right() - 1.5, y)], stroke);
+            }
+        }
+        VectorIcon::FolderOpen => {
+            let body = Rect::from_min_max(
+                Pos2::new(r.left() + 1.0, r.top() + 3.5),
+                Pos2::new(r.right() - 1.0, r.bottom() - 1.0),
+            );
+            p.rect_stroke(body, Rounding::same(2.0), thin);
+            p.line_segment(
+                [
+                    Pos2::new(r.left() + 1.5, r.top() + 3.5),
+                    Pos2::new(r.left() + 3.5, r.top() + 1.5),
+                ],
+                thin,
+            );
+            p.line_segment(
+                [
+                    Pos2::new(r.left() + 3.5, r.top() + 1.5),
+                    Pos2::new(r.left() + 7.5, r.top() + 1.5),
+                ],
+                thin,
+            );
+            p.line_segment(
+                [
+                    Pos2::new(r.left() + 7.5, r.top() + 1.5),
+                    Pos2::new(r.left() + 9.0, r.top() + 3.5),
+                ],
+                thin,
+            );
+        }
+    }
 }
 
 fn configure_windows11_theme(ctx: &egui::Context) {

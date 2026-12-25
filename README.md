@@ -41,8 +41,11 @@ A **fast, lightweight, Windows-Player-style media player built in Rust** — fea
 ## Build & Install
 
 ```bash
-cargo test
-cargo install --path .
+# Build release binaries
+cargo build --release
+
+# Install as a registered Windows App (appears in Settings -> Default Apps, Open With, Installed Apps & Start Menu)
+powershell -ExecutionPolicy Bypass -File .\install-windows-app.ps1
 ```
 
 ## License
