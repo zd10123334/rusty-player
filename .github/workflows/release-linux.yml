@@ -1,0 +1,122 @@
+name: Release Linux (x86_64)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build & publish Linux binaries for (e.g. v1.3.0)"
+        required: true
+        default: "v1.3.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build & Package Linux x86_64 (.tar.gz + .deb)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux audio, GUI & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libgtk-3-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libgl1-mesa-dev \
+            libx11-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            pkg-config \
+            dpkg-dev
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Run unit & integration tests
+        run: cargo test
+
+      - name: Build release binaries (rusty-player + rusty-media)
+        run: |
+          cargo build --release --bin rusty-player --bin rusty-media
+          strip target/release/rusty-player target/release/rusty-media
+
+      - name: Package portable Linux tarball (.tar.gz)
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          PKG="rusty-player-${VER}-linux-x86_64"
+          mkdir -p "dist/${PKG}"
+          cp target/release/rusty-player "dist/${PKG}/rusty-player"
+          cp target/release/rusty-media "dist/${PKG}/rusty-media"
+          cp assets/icon.png "dist/${PKG}/rusty-player.png"
+          cp assets/linux/rusty-player.desktop "dist/${PKG}/rusty-player.desktop"
+          cp install-linux.sh "dist/${PKG}/install.sh"
+          chmod +x "dist/${PKG}/rusty-player" "dist/${PKG}/rusty-media" "dist/${PKG}/install.sh"
+          tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
+
+      - name: Package Debian / Ubuntu installer (.deb)
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          DEB_ROOT="dist/deb-root"
+          mkdir -p "${DEB_ROOT}/DEBIAN" \
+                   "${DEB_ROOT}/usr/bin" \
+                   "${DEB_ROOT}/usr/share/applications" \
+                   "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps"
+
+          install -m 755 target/release/rusty-player "${DEB_ROOT}/usr/bin/rusty-player"
+          install -m 755 target/release/rusty-media "${DEB_ROOT}/usr/bin/rusty-media"
+          install -m 644 assets/icon.png "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps/rusty-player.png"
+          install -m 644 assets/linux/rusty-player.desktop "${DEB_ROOT}/usr/share/applications/rusty-player.desktop"
+
+          cat > "${DEB_ROOT}/DEBIAN/control" <<EOF
+          Package: rusty-player
+          Version: ${VER}
+          Section: video
+          Priority: optional
+          Architecture: amd64
+          Depends: libc6, libasound2, libgtk-3-0, libgl1
+          Recommends: ffmpeg
+          Maintainer: Zaid <zaidabushahla347@gmail.com>
+          Homepage: https://github.com/zd10123334/rusty-player
+          Description: Fast, lightweight Rust media player with floating controls, 300% audio booster & PiP
+           Rusty Player is a modern GPU-accelerated desktop media player written in Rust.
+           Features a sleek gradient UI, auto-hiding floating glass controls, 10s skip icons,
+           a 0-300% boostable volume slider with soft-clipping limiter, and PiP support.
+          EOF
+
+          dpkg-deb --build --root-owner-group "${DEB_ROOT}" "dist/rusty-player_${VER}_amd64.deb"
+
+      - name: Upload Linux release assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release create "${TAG}" \
+              --title "Rusty Player ${TAG} — Windows & Linux" \
+              --notes "Cross-platform release of **Rusty Player ${TAG}** for Windows (\`RustyPlayer-Setup.exe\`, \`rusty-player.exe\`) and Linux x86_64 (\`.deb\` & \`.tar.gz\`)."
+          fi
+          gh release upload "${TAG}" \
+            "dist/rusty-player-${VER}-linux-x86_64.tar.gz" \
+            "dist/rusty-player_${VER}_amd64.deb" \
+            --clobber

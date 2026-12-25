@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Rusty Player
+GenericName=Media Player
+Comment=Fast, lightweight Rust media player with floating controls, 300% audio booster & PiP
+Exec=rusty-player %F
+Icon=rusty-player
+Terminal=false
+Type=Application
+Categories=AudioVideo;Player;Video;Audio;
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/x-ms-wmv;video/x-flv;video/mp2t;video/mpeg;image/gif;audio/mpeg;audio/flac;audio/wav;audio/ogg;audio/opus;audio/aac;audio/mp4;audio/x-aiff;
+StartupNotify=true

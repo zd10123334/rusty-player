@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img alt="Platform: Windows 10/11" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4?style=flat&labelColor=18181b&logo=windows&logoColor=white">
+  <img alt="Platform: Windows & Linux" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux-0078d4?style=flat&labelColor=18181b&logo=linux&logoColor=white">
   <img alt="Language: Rust" src="https://img.shields.io/badge/built%20with-Rust%202021-ee6430?style=flat&labelColor=18181b&logo=rust&logoColor=white">
   <img alt="Audio Booster: up to 300%" src="https://img.shields.io/badge/audio%20boost-up%20to%20300%25-f97316?style=flat&labelColor=18181b">
   <img alt="Auto PiP on Minimize" src="https://img.shields.io/badge/PiP-Auto%20on%20Minimize-6366f1?style=flat&labelColor=18181b">
@@ -120,7 +120,21 @@ All 20 extensions are automatically registered with Windows **Default Apps** and
   rusty-player.exe --uninstall
   ```
 
-### Option 3 — Build from Source
+### Option 3 — Install on Linux (`x86_64`)
+Download either package from **[Releases](https://github.com/zd10123334/rusty-player/releases/latest)**:
+
+- **Debian / Ubuntu (`.deb`):**
+  ```bash
+  sudo apt install ./rusty-player_1.3.0_amd64.deb
+  ```
+- **Any Linux Distro (`.tar.gz` — Arch, Fedora, openSUSE, etc.):**
+  ```bash
+  tar -xzf rusty-player-1.3.0-linux-x86_64.tar.gz
+  cd rusty-player-1.3.0-linux-x86_64
+  ./install.sh
+  ```
+
+### Option 4 — Build from Source
 Requires Rust (`stable`) and a C/GNU or MSVC linker:
 ```powershell
 git clone https://github.com/zd10123334/rusty-player.git
