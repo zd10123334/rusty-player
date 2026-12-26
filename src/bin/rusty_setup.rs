@@ -145,10 +145,10 @@ impl eframe::App for RustySetupApp {
                         ui.add_space(18.0);
 
                         egui::Frame::none()
-                            .fill(Color32::from_rgba_unmultiplied(150, 178, 208, 46))
+                            .fill(Color32::from_rgba_unmultiplied(14, 28, 46, 150))
                             .stroke(Stroke::new(
                                 1.1_f32,
-                                Color32::from_rgba_unmultiplied(240, 248, 255, 130),
+                                Color32::TRANSPARENT,
                             ))
                             .rounding(Rounding::same(18.0))
                             .inner_margin(egui::Margin::same(18.0))
@@ -194,7 +194,7 @@ impl eframe::App for RustySetupApp {
                                                             .strong()
                                                             .color(Color32::WHITE),
                                                     )
-                                                    .fill(Color32::from_rgb(238, 100, 48))
+                                                    .fill(Color32::from_rgb(236, 72, 86))
                                                     .min_size(Vec2::new(200.0, 38.0))
                                                     .rounding(Rounding::same(9.0)),
                                                 )
@@ -251,7 +251,7 @@ impl eframe::App for RustySetupApp {
                                                             .strong()
                                                             .color(Color32::WHITE),
                                                     )
-                                                    .fill(Color32::from_rgb(238, 100, 48))
+                                                    .fill(Color32::from_rgb(236, 72, 86))
                                                     .min_size(Vec2::new(186.0, 38.0))
                                                     .rounding(Rounding::same(9.0)),
                                                 )
@@ -314,7 +314,7 @@ impl eframe::App for RustySetupApp {
                                                             .strong()
                                                             .color(Color32::WHITE),
                                                     )
-                                                    .fill(Color32::from_rgb(238, 100, 48))
+                                                    .fill(Color32::from_rgb(236, 72, 86))
                                                     .min_size(Vec2::new(175.0, 36.0))
                                                     .rounding(Rounding::same(9.0)),
                                                 )
