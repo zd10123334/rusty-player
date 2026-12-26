@@ -1298,9 +1298,12 @@
 
   function syncPlayStateUI() {
     const paused = !state.activeMedia || state.activeMedia.paused;
+    const ended = !state.activeMedia || state.activeMedia.ended;
+    const isVideoPlaying = document.body.classList.contains('has-video') && !paused && !ended;
     document.body.classList.toggle('is-paused', paused);
     iconPlay.style.display = paused ? 'block' : 'none';
     iconPause.style.display = paused ? 'none' : 'block';
+    sendIpc('set_playing_state', { is_video_playing: isVideoPlaying });
     revealControls();
   }
 
@@ -1363,7 +1366,6 @@
     document.body.classList.add('has-media');
     document.body.classList.toggle('has-video', !!entry.is_video);
     document.body.classList.toggle('has-audio-only', !entry.is_video);
-    sendIpc('set_has_media', { has_media: true });
 
     trackTitleEl.textContent = entry.title;
     audioTitleEl.textContent = entry.title;

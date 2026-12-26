@@ -61,12 +61,16 @@ mod win32_native {
     const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
     const SWP_SHOWWINDOW: u32 = 0x0040;
     const HWND_TOP: HWND = ptr::null_mut();
+    const HWND_TOPMOST: HWND = -1isize as HWND;
+    const HWND_NOTOPMOST: HWND = -2isize as HWND;
 
     #[link(name = "user32")]
     unsafe extern "system" {
         fn IsIconic(hwnd: HWND) -> BOOL;
         fn IsZoomed(hwnd: HWND) -> BOOL;
         fn ShowWindow(hwnd: HWND, cmd: i32) -> BOOL;
+        fn ShowWindowAsync(hwnd: HWND, cmd: i32) -> BOOL;
+        fn SetForegroundWindow(hwnd: HWND) -> BOOL;
         fn GetWindowLongPtrW(hwnd: HWND, index: i32) -> isize;
         fn SetWindowLongPtrW(hwnd: HWND, index: i32, new_long: isize) -> isize;
         fn SetWindowPos(
@@ -160,6 +164,53 @@ mod win32_native {
         }
     }
 
+    /// Thread-safe window restore for waking from taskbar minimize on the background watchdog.
+    pub fn restore_window_async(hwnd_raw: isize) {
+        unsafe {
+            ShowWindowAsync(hwnd_raw as HWND, SW_RESTORE);
+        }
+    }
+
+    /// Synchronously forces the PiP window into a compact Always-on-Top rectangle and strips
+    /// maximize/thickframe styles so it always opens small and can never Aero-Snap maximize.
+    pub fn force_pip_rect(hwnd_raw: isize, x: i32, y: i32, w: i32, h: i32) {
+        let hwnd = hwnd_raw as HWND;
+        unsafe {
+            ShowWindow(hwnd, SW_RESTORE);
+            set_rounded_corners(hwnd_raw, true);
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let new_style = style & !(WS_MAXIMIZEBOX | WS_THICKFRAME);
+            if new_style != style {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
+            }
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                x,
+                y,
+                w,
+                h,
+                SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+            );
+            SetForegroundWindow(hwnd);
+        }
+    }
+
+    pub fn clear_topmost(hwnd_raw: isize) {
+        let hwnd = hwnd_raw as HWND;
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+
     /// Strips WS_MAXIMIZEBOX & WS_THICKFRAME in PiP mode so dragging PiP to the top
     /// screen edge in Windows can never trigger Aero Snap maximize.
     pub fn set_snap_maximize_allowed(hwnd_raw: isize, allowed: bool) {
@@ -193,7 +244,7 @@ struct IpcMessage {
     #[serde(default)]
     dir: Option<String>,
     #[serde(default)]
-    has_media: Option<bool>,
+    is_video_playing: Option<bool>,
 }
 
 enum UserEvent {
@@ -208,8 +259,9 @@ struct WindowState {
     pip_mode: bool,
     is_fullscreen: bool,
     was_maximized_before_fs: bool,
+    was_maximized_before_pip: bool,
     is_windows_installed: bool,
-    has_media: bool,
+    is_video_playing: bool,
     last_normal_size: PhysicalSize<u32>,
     last_normal_pos: Option<PhysicalPosition<i32>>,
     pip_cooldown: Option<Instant>,
@@ -304,7 +356,9 @@ fn enter_pip(window: &Window, webview: &wry::WebView, st: &mut WindowState, pip_
     if st.pip_mode {
         return;
     }
-    if !window.is_minimized() && !window.is_maximized() {
+    let was_max = window.is_maximized();
+    st.was_maximized_before_pip = was_max;
+    if !window.is_minimized() && !was_max && !st.is_fullscreen {
         let sz = window.inner_size();
         if sz.width > 540 && sz.height > 360 {
             st.last_normal_size = sz;
@@ -321,6 +375,7 @@ fn enter_pip(window: &Window, webview: &wry::WebView, st: &mut WindowState, pip_
     st.pip_cooldown = Some(Instant::now());
     pip_flag.store(true, Ordering::SeqCst);
 
+    // Always reset PiP to the exact compact small rectangle (430x242 logical)
     window.set_fullscreen(None);
     window.set_minimized(false);
     window.set_maximized(false);
@@ -334,18 +389,38 @@ fn enter_pip(window: &Window, webview: &wry::WebView, st: &mut WindowState, pip_
     window.set_inner_size(pip_logical);
     window.set_always_on_top(true);
 
+    let sf = window
+        .current_monitor()
+        .or_else(|| window.primary_monitor())
+        .map(|m| m.scale_factor())
+        .unwrap_or_else(|| window.scale_factor());
+    let phys_w = (PIP_WIDTH * sf).round() as u32;
+    let phys_h = (PIP_HEIGHT * sf).round() as u32;
+
+    let (phys_x, phys_y) = if let Some(mon) = window.current_monitor().or_else(|| window.primary_monitor()) {
+        let mpos = mon.position();
+        let msz = mon.size();
+        let pad_x = (24.0 * sf).round() as i32;
+        let pad_y = (72.0 * sf).round() as i32;
+        let x = (mpos.x + msz.width as i32 - phys_w as i32 - pad_x).max(mpos.x + 20);
+        let y = (mpos.y + msz.height as i32 - phys_h as i32 - pad_y).max(mpos.y + 20);
+        (x, y)
+    } else {
+        (80, 80)
+    };
+
+    window.set_outer_position(PhysicalPosition::new(phys_x, phys_y));
+
     #[cfg(windows)]
-    win32_native::set_snap_maximize_allowed(window.hwnd() as isize, false);
+    win32_native::force_pip_rect(
+        window.hwnd() as isize,
+        phys_x,
+        phys_y,
+        phys_w as i32,
+        phys_h as i32,
+    );
 
-    if let Some(mon) = window.current_monitor().or_else(|| window.primary_monitor()) {
-        let sf = mon.scale_factor();
-        let mon_sz = mon.size().to_logical::<f64>(sf);
-        let mon_pos = mon.position().to_logical::<f64>(sf);
-        let x = (mon_pos.x + mon_sz.width - PIP_WIDTH - 24.0).max(mon_pos.x + 20.0);
-        let y = (mon_pos.y + mon_sz.height - PIP_HEIGHT - 72.0).max(mon_pos.y + 20.0);
-        window.set_outer_position(LogicalPosition::new(x, y));
-    }
-
+    sync_webview_bounds(webview, phys_w, phys_h);
     window.set_focus();
     let _ = webview.evaluate_script("window.__rustySetPip(true);window.__rustySetFullscreen(false);");
     eval_toast(webview, "Picture-in-Picture");
@@ -359,6 +434,7 @@ fn exit_pip(window: &Window, webview: &wry::WebView, st: &mut WindowState, pip_f
     st.pip_cooldown = Some(Instant::now());
     pip_flag.store(false, Ordering::SeqCst);
 
+    // Reset all PiP constraints cleanly so the next time PiP opens it always starts fresh & small
     window.set_always_on_top(false);
     window.set_max_inner_size::<LogicalSize<f64>>(None);
     window.set_min_inner_size(Some(LogicalSize::new(420.0, 260.0)));
@@ -367,12 +443,22 @@ fn exit_pip(window: &Window, webview: &wry::WebView, st: &mut WindowState, pip_f
     window.set_maximizable(true);
 
     #[cfg(windows)]
-    win32_native::set_snap_maximize_allowed(window.hwnd() as isize, true);
-
-    window.set_inner_size(st.last_normal_size);
-    if let Some(pos) = st.last_normal_pos {
-        window.set_outer_position(pos);
+    {
+        let h = window.hwnd() as isize;
+        win32_native::clear_topmost(h);
+        win32_native::set_snap_maximize_allowed(h, true);
     }
+
+    if st.was_maximized_before_pip {
+        window.set_maximized(true);
+    } else {
+        window.set_inner_size(st.last_normal_size);
+        if let Some(pos) = st.last_normal_pos {
+            window.set_outer_position(pos);
+        }
+    }
+    let sz = window.inner_size();
+    sync_webview_bounds(webview, sz.width, sz.height);
     window.set_focus();
     let _ = webview.evaluate_script("window.__rustySetPip(false);");
 }
@@ -494,22 +580,24 @@ fn main() {
         });
     }
 
-    // Background Win32 IsIconic watchdog so minimizing from taskbar triggers Auto-PiP reliably
-    let has_media_flag = Arc::new(AtomicBool::new(false));
+    // Background Win32 IsIconic watchdog so minimizing from the Windows taskbar triggers
+    // Auto-PiP reliably whenever a video is actively playing!
+    let video_playing_flag = Arc::new(AtomicBool::new(false));
     let in_pip_flag = Arc::new(AtomicBool::new(false));
     #[cfg(windows)]
     {
-        let media_watch = Arc::clone(&has_media_flag);
+        let play_watch = Arc::clone(&video_playing_flag);
         let pip_watch = Arc::clone(&in_pip_flag);
         let pip_proxy = proxy.clone();
         std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(120));
-            if media_watch.load(Ordering::Relaxed)
+            std::thread::sleep(Duration::from_millis(90));
+            if play_watch.load(Ordering::Relaxed)
                 && !pip_watch.load(Ordering::Relaxed)
                 && win32_native::is_minimized(main_hwnd)
             {
-                win32_native::restore_window(main_hwnd);
+                win32_native::restore_window_async(main_hwnd);
                 let _ = pip_proxy.send_event(UserEvent::AutoPipFromMinimize);
+                std::thread::sleep(Duration::from_millis(350));
             }
         });
     }
@@ -518,8 +606,9 @@ fn main() {
         pip_mode: false,
         is_fullscreen: false,
         was_maximized_before_fs: false,
+        was_maximized_before_pip: false,
         is_windows_installed: is_installed_in_windows(),
-        has_media: false,
+        is_video_playing: false,
         last_normal_size: window.inner_size(),
         last_normal_pos: window.outer_position().ok(),
         pip_cooldown: None,
@@ -543,6 +632,20 @@ fn main() {
                 event: WindowEvent::Resized(new_size),
                 ..
             } => {
+                // Instant taskbar minimize detection: Windows sends Resized(0, 0) on minimize!
+                if new_size.width == 0 && new_size.height == 0 {
+                    let cooled_down = st
+                        .pip_cooldown
+                        .map(|t| t.elapsed() >= Duration::from_millis(500))
+                        .unwrap_or(true);
+                    if st.is_video_playing && !st.pip_mode && cooled_down {
+                        #[cfg(windows)]
+                        win32_native::restore_window(main_hwnd);
+                        enter_pip(&window, &webview, &mut st, &in_pip_flag);
+                    }
+                    return;
+                }
+
                 // Active guard: block Windows Aero Snap from ever expanding PiP!
                 if st.pip_mode {
                     let sf = window.scale_factor();
@@ -552,6 +655,8 @@ fn main() {
                     #[cfg(not(windows))]
                     let zoomed = window.is_maximized();
                     if zoomed || logical.width > PIP_WIDTH + 30.0 || logical.height > PIP_HEIGHT + 30.0 {
+                        let phys_w = (PIP_WIDTH * sf).round() as u32;
+                        let phys_h = (PIP_HEIGHT * sf).round() as u32;
                         #[cfg(windows)]
                         {
                             win32_native::restore_window(main_hwnd);
@@ -559,6 +664,7 @@ fn main() {
                         }
                         window.set_maximized(false);
                         window.set_inner_size(LogicalSize::new(PIP_WIDTH, PIP_HEIGHT));
+                        sync_webview_bounds(&webview, phys_w, phys_h);
                     }
                 } else {
                     // Always keep WebView2 bounds locked to the exact HWND client dimensions
@@ -569,9 +675,9 @@ fn main() {
                 UserEvent::AutoPipFromMinimize => {
                     let cooled_down = st
                         .pip_cooldown
-                        .map(|t| t.elapsed() >= Duration::from_millis(800))
+                        .map(|t| t.elapsed() >= Duration::from_millis(500))
                         .unwrap_or(true);
-                    if st.has_media && !st.pip_mode && cooled_down {
+                    if st.is_video_playing && !st.pip_mode && cooled_down {
                         enter_pip(&window, &webview, &mut st, &in_pip_flag);
                     }
                 }
@@ -656,10 +762,10 @@ fn main() {
                                 eval_load_media(&webview, &registered, true);
                             }
                         }
-                        "set_has_media" => {
-                            let hm = msg.has_media.unwrap_or(false);
-                            st.has_media = hm;
-                            has_media_flag.store(hm, Ordering::Relaxed);
+                        "set_playing_state" => {
+                            let playing = msg.is_video_playing.unwrap_or(false);
+                            st.is_video_playing = playing;
+                            video_playing_flag.store(playing, Ordering::Relaxed);
                         }
                         "drag_window" => {
                             let _ = window.drag_window();
@@ -672,8 +778,8 @@ fn main() {
                             }
                         }
                         "minimize" => {
-                            // Clicking Minimize while media is loaded immediately pops into Auto-PiP!
-                            if st.has_media && !st.pip_mode {
+                            // Auto-open PiP ONLY when a video is actively playing; otherwise minimize normally!
+                            if st.is_video_playing && !st.pip_mode {
                                 enter_pip(&window, &webview, &mut st, &in_pip_flag);
                             } else {
                                 window.set_minimized(true);

@@ -6,6 +6,10 @@ All notable changes to **Rusty Player** are documented in this file.
 
 ### Fixed
 - **Windows Borderless Fullscreen Sizing & WebView2 Bounds**: Fixed fullscreen mode hiding the taskbar without expanding the player surface across the entire monitor. Fullscreen now synchronously sizes the frameless Win32 window to exact monitor bounds, disables DWM corner rounding while fullscreen, and locks WebView2 bounds to the full viewport on every resize and fullscreen transition.
+- **Smart Picture-in-Picture (PiP) Behavior**:
+  - PiP now resets cleanly to a compact small rectangle (`430×242`) every time you exit and re-enter it.
+  - Auto-PiP on minimize now triggers **only when a video is actively playing** (paused video, audio-only, or Home screen minimize normally).
+  - Minimizing from the **Windows taskbar** now triggers Auto-PiP immediately via both `WindowEvent::Resized(0, 0)` detection and the `ShowWindowAsync` Win32 `IsIconic` watchdog.
 - **Rust Edition 2024 & Setup Wizard Polish**: Upgraded the crate to Rust Edition 2024 (`rustc 1.101.0`) and refreshed the Windows Setup wizard to match the borderless slate-and-crimson Liquid Glass theme.
 
 ## [v1.1.0] — 2026-12-26
