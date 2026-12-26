@@ -60,7 +60,7 @@ mod win32_native {
     const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
 
     #[link(name = "user32")]
-    extern "system" {
+    unsafe extern "system" {
         fn IsIconic(hwnd: HWND) -> BOOL;
         fn IsZoomed(hwnd: HWND) -> BOOL;
         fn ShowWindow(hwnd: HWND, cmd: i32) -> BOOL;
@@ -78,7 +78,7 @@ mod win32_native {
     }
 
     #[link(name = "dwmapi")]
-    extern "system" {
+    unsafe extern "system" {
         fn DwmSetWindowAttribute(
             hwnd: HWND,
             attr: u32,

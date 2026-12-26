@@ -21,7 +21,7 @@ WebView2, or .NET runtime dependencies.
 | **Playback Engine** | [`engine.rs`](../engine.rs) | Master playback clock, playback speed (`0.5x` – `2.0x`), bounded 24-frame `crossbeam-channel` RGBA video pipeline, and synchronized audio sink management. |
 | **Audio DSP & Visualizer** | [`dsp.rs`](../dsp.rs) | Real-time interleaved audio processor applying gain up to `300%+`, transparent `tanh` soft-clipping above `0.80` amplitude to eliminate harsh distortion, and a 1024-point Hann-windowed `rustfft` analyzer feeding 32 logarithmic spectrum bars. |
 | **Windows OS Integration** | [`installer.rs`](../installer.rs) | Pure-Rust Windows Registry registration (`ProgID`, `OpenWithProgids`, `Capabilities\FileAssociations`, `RegisteredApplications`, `App Paths`, and `Uninstall`), Start Menu & Desktop shortcut creation, and clean `--uninstall`. |
-| **Core Media Framework** | [`lib.rs`](../lib.rs), [`playback.rs`](../playback.rs), [`container.rs`](../container.rs), [`pixelformat.rs`](../pixelformat.rs), [`audioformat.rs`](../audioformat.rs) | Modernized Rust 2021 evolution of Servo's `rust-media` traits with pure-Rust containers/codecs (`symphonia`, `lewton`, `ogg`, `gif`) and full BT.601 YUV→RGB/RGBA conversion. |
+| **Core Media Framework** | [`lib.rs`](../lib.rs), [`playback.rs`](../playback.rs), [`container.rs`](../container.rs), [`pixelformat.rs`](../pixelformat.rs), [`audioformat.rs`](../audioformat.rs) | Modernized Rust 2024 evolution of Servo's `rust-media` traits with pure-Rust containers/codecs (`symphonia`, `lewton`, `ogg`, `gif`) and full BT.601 YUV→RGB/RGBA conversion. |
 
 ---
 
