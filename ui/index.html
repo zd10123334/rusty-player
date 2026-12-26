@@ -1,0 +1,1799 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Rusty Player</title>
+<style>
+  :root {
+    --crimson: #ec4856;
+    --crimson-glow: rgba(236, 72, 86, 0.45);
+    --amber: #ffb256;
+    --text-primary: rgba(250, 252, 255, 0.96);
+    --text-secondary: rgba(218, 230, 245, 0.74);
+    --text-muted: rgba(186, 206, 228, 0.56);
+    --glass-bg: linear-gradient(
+      160deg,
+      rgba(255, 255, 255, 0.17) 0%,
+      rgba(215, 232, 252, 0.08) 52%,
+      rgba(255, 255, 255, 0.11) 100%
+    );
+    --glass-bg-hover: linear-gradient(
+      160deg,
+      rgba(255, 255, 255, 0.25) 0%,
+      rgba(225, 238, 255, 0.13) 55%,
+      rgba(255, 255, 255, 0.17) 100%
+    );
+    /* Borderless optical liquid refraction — zero harsh outlines, melts into background */
+    --glass-shadow:
+      inset 0 1px 0.5px rgba(255, 255, 255, 0.34),
+      inset 0 -1px 1px rgba(0, 0, 0, 0.22),
+      0 18px 46px rgba(0, 0, 0, 0.26);
+    --glass-orb-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.42),
+      inset 0 -1px 2px rgba(0, 0, 0, 0.24),
+      0 8px 22px rgba(0, 0, 0, 0.22);
+    --blur: blur(34px) saturate(195%) brightness(1.06);
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", Roboto, sans-serif;
+    color: var(--text-primary);
+    background: #172738;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Seamless atmospheric Liquid Glass backdrop (Home & Audio) */
+  #ambient-bg {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    background:
+      radial-gradient(ellipse 85% 70% at 22% 18%, rgba(86, 134, 178, 0.58) 0%, transparent 62%),
+      radial-gradient(ellipse 75% 65% at 82% 24%, rgba(62, 108, 152, 0.52) 0%, transparent 60%),
+      radial-gradient(ellipse 90% 80% at 52% 92%, rgba(28, 52, 80, 0.72) 0%, transparent 65%),
+      linear-gradient(155deg, #274461 0%, #1d354e 48%, #132234 100%);
+    transition: opacity 320ms ease;
+  }
+
+  /* Soft organic floating refractions so frosted glass panels shimmer naturally */
+  .ambient-orb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(88px);
+    opacity: 0.44;
+    pointer-events: none;
+    animation: drift 18s ease-in-out infinite alternate;
+  }
+  .ambient-orb.a {
+    width: 46vw;
+    height: 46vw;
+    left: -10vw;
+    top: -12vw;
+    background: radial-gradient(circle, rgba(132, 184, 232, 0.55), transparent 70%);
+  }
+  .ambient-orb.b {
+    width: 42vw;
+    height: 42vw;
+    right: -12vw;
+    bottom: -14vw;
+    background: radial-gradient(circle, rgba(186, 130, 96, 0.24), transparent 72%);
+    animation-delay: -7s;
+  }
+  .ambient-orb.c {
+    width: 34vw;
+    height: 34vw;
+    left: 34vw;
+    top: 26vh;
+    background: radial-gradient(circle, rgba(155, 204, 248, 0.30), transparent 72%);
+    animation-delay: -12s;
+  }
+
+  @keyframes drift {
+    0% { transform: translate3d(0, 0, 0) scale(1); }
+    100% { transform: translate3d(3vw, -2.5vh, 0) scale(1.08); }
+  }
+
+  /* Pure cinema black letterbox/pillarbox whenever playing video */
+  body.has-video {
+    background: #000000;
+  }
+  body.has-video #ambient-bg {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Invisible native frameless resize edges */
+  .resize-edge { position: fixed; z-index: 90; }
+  .resize-n { top: 0; left: 8px; right: 8px; height: 5px; cursor: n-resize; }
+  .resize-s { bottom: 0; left: 8px; right: 8px; height: 5px; cursor: s-resize; }
+  .resize-w { left: 0; top: 8px; bottom: 8px; width: 5px; cursor: w-resize; }
+  .resize-e { right: 0; top: 8px; bottom: 8px; width: 5px; cursor: e-resize; }
+  .resize-nw { top: 0; left: 0; width: 10px; height: 10px; cursor: nw-resize; }
+  .resize-ne { top: 0; right: 0; width: 10px; height: 10px; cursor: ne-resize; }
+  .resize-sw { bottom: 0; left: 0; width: 10px; height: 10px; cursor: sw-resize; }
+  .resize-se { bottom: 0; right: 0; width: 10px; height: 10px; cursor: se-resize; }
+  body.pip-mode .resize-edge, body.fullscreen-mode .resize-edge { display: none; }
+
+  /* Video Stage */
+  #stage {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  #video-el {
+    display: none;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000000;
+  }
+  body.has-video #video-el { display: block; }
+  #video-el.mode-fit { width: 100%; height: 100%; object-fit: contain; }
+  #video-el.mode-crop { width: 100%; height: 100%; object-fit: cover; }
+  #video-el.mode-stretch { width: 100%; height: 100%; object-fit: fill; }
+  #video-el.mode-16-9 { width: 100%; height: auto; max-height: 100%; aspect-ratio: 16 / 9; object-fit: fill; }
+  #video-el.mode-4-3 { height: 100%; width: auto; max-width: 100%; aspect-ratio: 4 / 3; object-fit: fill; }
+  #video-el.mode-21-9 { width: 100%; height: auto; max-height: 100%; aspect-ratio: 21 / 9; object-fit: fill; }
+  #video-el.mode-original { width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: none; }
+
+  /* Seamless Home Screen — NO boxed border, merges directly with Liquid Glass backdrop */
+  #home-view {
+    position: relative;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 32px;
+    max-width: 560px;
+    transition: opacity 280ms ease, transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  body.has-media #home-view {
+    display: none;
+  }
+
+  .logo-wrap {
+    position: relative;
+    width: 104px;
+    height: 104px;
+    margin-bottom: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .logo-wrap::before {
+    content: "";
+    position: absolute;
+    inset: -26px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(224, 134, 72, 0.36) 0%, rgba(120, 175, 225, 0.14) 48%, transparent 72%);
+    filter: blur(18px);
+    z-index: -1;
+  }
+  .logo-wrap img {
+    width: 96px;
+    height: 96px;
+    border-radius: 22px;
+    filter: drop-shadow(0 18px 34px rgba(0, 0, 0, 0.42));
+    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .logo-wrap:hover img { transform: scale(1.04); }
+
+  .home-title {
+    font-size: 32px;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    color: var(--text-primary);
+    text-shadow: 0 4px 24px rgba(0, 0, 0, 0.28);
+  }
+  .home-sub {
+    margin-top: 8px;
+    font-size: 14px;
+    color: var(--text-secondary);
+    font-weight: 400;
+  }
+
+  .home-actions {
+    margin-top: 30px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+
+  .home-hints {
+    margin-top: 28px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    letter-spacing: 0.01em;
+  }
+
+  /* Audio Stage — Borderless Spatial Liquid Glass Waveform Capsule */
+  #audio-view {
+    display: none;
+    position: relative;
+    z-index: 5;
+    width: min(680px, 82vw);
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 0 16px 56px;
+  }
+  body.has-audio-only #audio-view {
+    display: flex;
+  }
+  body.pip-mode #audio-view {
+    width: 90vw;
+    padding: 0 8px 42px;
+  }
+
+  .audio-title {
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+  }
+  body.pip-mode .audio-title { font-size: 14px; }
+
+  .audio-meta {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  body.pip-mode .audio-meta { display: none; }
+
+  .waveform-capsule {
+    margin-top: 26px;
+    width: 100%;
+    height: 118px;
+    border-radius: 26px;
+    background: var(--glass-bg);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--glass-shadow);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px 24px;
+  }
+  body.pip-mode .waveform-capsule {
+    margin-top: 10px;
+    height: 62px;
+    border-radius: 16px;
+    padding: 10px 14px;
+  }
+  #waveform-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* True Liquid Glass Components (Zero Harsh Borders!) */
+  .glass-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 15px;
+    border-radius: 999px;
+    border: none;
+    outline: none;
+    cursor: pointer;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 550;
+    color: var(--text-primary);
+    background: var(--glass-bg);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--glass-orb-shadow);
+    transition: background 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease;
+  }
+  .glass-pill:hover {
+    background: var(--glass-bg-hover);
+    transform: translateY(-1px);
+  }
+  .glass-pill:active { transform: scale(0.96); }
+
+  .glass-pill.primary {
+    height: 42px;
+    padding: 0 24px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #132234;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(232, 242, 252, 0.86) 100%);
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.95),
+      0 12px 30px rgba(0, 0, 0, 0.25);
+  }
+  .glass-pill.primary:hover {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 1) 0%, rgba(242, 248, 255, 0.95) 100%);
+    transform: translateY(-1px) scale(1.015);
+  }
+  .glass-pill.secondary-lg {
+    height: 42px;
+    padding: 0 22px;
+    font-size: 13.5px;
+  }
+  .glass-pill.active {
+    color: #132234;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(232, 242, 252, 0.84) 100%);
+  }
+
+  .glass-orb {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: none;
+    outline: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-primary);
+    background: var(--glass-bg);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--glass-orb-shadow);
+    transition: background 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms ease;
+    flex-shrink: 0;
+  }
+  .glass-orb:hover {
+    background: var(--glass-bg-hover);
+    transform: scale(1.07);
+  }
+  .glass-orb:active { transform: scale(0.94); }
+  .glass-orb.lg {
+    width: 40px;
+    height: 40px;
+    background: linear-gradient(160deg, rgba(255, 255, 255, 0.24) 0%, rgba(215, 232, 252, 0.12) 100%);
+  }
+  .glass-orb.sm { width: 30px; height: 30px; }
+  .glass-orb.boosted { color: var(--amber); }
+  .glass-orb.on { color: var(--amber); }
+
+  /* Large Centered Liquid Glass Play Orb when video is paused */
+  #center-play-orb {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%) scale(0.9);
+    z-index: 15;
+    width: 82px;
+    height: 82px;
+    border-radius: 50%;
+    border: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    background: linear-gradient(
+      155deg,
+      rgba(255, 255, 255, 0.28) 0%,
+      rgba(210, 228, 248, 0.12) 55%,
+      rgba(255, 255, 255, 0.16) 100%
+    );
+    backdrop-filter: blur(36px) saturate(200%) brightness(1.08);
+    -webkit-backdrop-filter: blur(36px) saturate(200%) brightness(1.08);
+    box-shadow:
+      inset 0 1.5px 1.5px rgba(255, 255, 255, 0.52),
+      inset 0 -2px 4px rgba(0, 0, 0, 0.24),
+      0 20px 54px rgba(0, 0, 0, 0.42);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  body.has-video.is-paused:not(.pip-mode) #center-play-orb {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  #center-play-orb:hover {
+    transform: translate(-50%, -50%) scale(1.07);
+    background: linear-gradient(155deg, rgba(255,255,255,0.34), rgba(215,232,252,0.18));
+  }
+
+  /* Center micro-interaction pulse orb */
+  #center-pulse {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%) scale(0.8);
+    z-index: 25;
+    width: 66px;
+    height: 66px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    background: var(--glass-bg);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--glass-orb-shadow);
+    opacity: 0;
+    pointer-events: none;
+  }
+  #center-pulse.show {
+    animation: pulsePop 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  @keyframes pulsePop {
+    0% { opacity: 0.96; transform: translate(-50%, -50%) scale(0.84); }
+    45% { opacity: 0.92; transform: translate(-50%, -50%) scale(1.06); }
+    100% { opacity: 0; transform: translate(-50%, -50%) scale(1.24); }
+  }
+
+  /* Floating Top Bar — merges invisibly into background/video (zero titlebar border!) */
+  #top-bar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 54px;
+    padding: 10px 16px;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0.38) 0%, rgba(0, 0, 0, 0) 100%);
+    transition: opacity 240ms ease, transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  body:not(.has-video) #top-bar {
+    background: transparent;
+  }
+  body.controls-hidden #top-bar {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-6px);
+  }
+  body.pip-mode #top-bar {
+    height: 44px;
+    padding: 8px 10px;
+  }
+
+  .drag-strip {
+    flex: 1;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 40px;
+    cursor: grab;
+  }
+  .drag-strip:active { cursor: grabbing; }
+
+  #track-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: rgba(246, 250, 255, 0.88);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  }
+
+  /* Subtle frameless window controls merged into top-right */
+  .win-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 4px;
+  }
+  .win-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(242, 248, 255, 0.78);
+    background: rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    transition: background 150ms ease, color 150ms ease, transform 150ms ease;
+  }
+  .win-btn:hover { background: rgba(255, 255, 255, 0.22); color: #fff; }
+  .win-btn.close:hover { background: rgba(236, 72, 86, 0.85); color: #fff; }
+
+  /* Floating Bottom Liquid Glass Dock */
+  #bottom-dock-wrap {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    padding: 0 24px 18px;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+    transition: opacity 240ms ease, transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  body:not(.has-media) #bottom-dock-wrap { display: none; }
+  body.controls-hidden #bottom-dock-wrap {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  body.pip-mode #bottom-dock-wrap {
+    padding: 0 10px 10px;
+  }
+
+  #bottom-dock {
+    pointer-events: auto;
+    width: min(960px, 100%);
+    padding: 12px 20px 13px;
+    border-radius: 26px;
+    background: var(--glass-bg);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--glass-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  body.has-video #bottom-dock {
+    /* Subtle cool smoke tint over bright video frames while preserving full optical blur */
+    background: linear-gradient(
+      160deg,
+      rgba(36, 52, 72, 0.44) 0%,
+      rgba(22, 34, 48, 0.36) 55%,
+      rgba(32, 46, 64, 0.42) 100%
+    );
+  }
+  body.pip-mode #bottom-dock {
+    padding: 8px 12px;
+    border-radius: 18px;
+    gap: 6px;
+  }
+
+  /* Timeline Scrubber Row */
+  .scrubber-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .time-label {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    min-width: 44px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  #cur-time { color: var(--text-primary); }
+
+  .slider-track-wrap {
+    position: relative;
+    flex: 1;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+  }
+  .slider-rail {
+    position: relative;
+    width: 100%;
+    height: 4.5px;
+    border-radius: 999px;
+    background: rgba(10, 16, 26, 0.56);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+    transition: height 140ms ease;
+  }
+  .slider-track-wrap:hover .slider-rail,
+  .slider-track-wrap.dragging .slider-rail { height: 6px; }
+
+  .slider-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 0%;
+    border-radius: 999px;
+    background: rgba(252, 254, 255, 0.96);
+    box-shadow: 0 0 10px rgba(255, 255, 255, 0.35);
+  }
+  .slider-thumb {
+    position: absolute;
+    top: 50%;
+    left: 0%;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--crimson);
+    border: 2px solid #ffffff;
+    transform: translate(-50%, -50%);
+    box-shadow: 0 2px 10px var(--crimson-glow), 0 0 0 0 var(--crimson-glow);
+    transition: transform 140ms ease, box-shadow 140ms ease;
+  }
+  .slider-track-wrap:hover .slider-thumb,
+  .slider-track-wrap.dragging .slider-thumb {
+    transform: translate(-50%, -50%) scale(1.22);
+    box-shadow: 0 2px 12px var(--crimson-glow), 0 0 0 5px rgba(236, 72, 86, 0.22);
+  }
+
+  #scrub-tooltip {
+    position: absolute;
+    bottom: 26px;
+    transform: translateX(-50%);
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 10.5px;
+    color: var(--text-primary);
+    background: rgba(24, 38, 56, 0.72);
+    backdrop-filter: blur(22px);
+    box-shadow: var(--glass-orb-shadow);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+  }
+  .slider-track-wrap:hover #scrub-tooltip { opacity: 1; }
+
+  /* Controls Row */
+  .controls-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .controls-group {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  /* Boostable 0% - 300% Volume Capsule */
+  .volume-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: 6px;
+  }
+  .vol-track-wrap {
+    position: relative;
+    width: 132px;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+  }
+  body.pip-mode .vol-track-wrap { width: 72px; }
+
+  .vol-rail {
+    position: relative;
+    width: 100%;
+    height: 4.5px;
+    border-radius: 999px;
+    background: rgba(10, 16, 26, 0.56);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  }
+  .vol-unity-notch {
+    position: absolute;
+    left: 33.333%;
+    top: -3.5px;
+    width: 1.5px;
+    height: 11.5px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.48);
+    pointer-events: none;
+  }
+  .vol-fill-normal {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 33.333%;
+    border-radius: 999px;
+    background: rgba(252, 254, 255, 0.95);
+  }
+  .vol-fill-boost {
+    position: absolute;
+    left: 33.333%;
+    top: 0;
+    bottom: 0;
+    width: 0%;
+    border-radius: 0 999px 999px 0;
+    background: linear-gradient(90deg, #ffd17a, var(--amber));
+    box-shadow: 0 0 10px rgba(255, 178, 86, 0.45);
+  }
+  .vol-thumb {
+    position: absolute;
+    top: 50%;
+    left: 33.333%;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #ffffff;
+    transform: translate(-50%, -50%);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
+    transition: transform 140ms ease, background 140ms ease;
+  }
+  .vol-track-wrap:hover .vol-thumb { transform: translate(-50%, -50%) scale(1.2); }
+  .vol-thumb.boosted { background: var(--amber); border: 1.5px solid #fff; }
+
+  #vol-pct {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 11.5px;
+    font-weight: 600;
+    min-width: 38px;
+    color: var(--text-primary);
+  }
+  #vol-pct.boosted { color: var(--amber); }
+
+  /* Floating Liquid Glass Popovers (Fit/Aspect & Queue) — zero borders! */
+  .glass-popover {
+    position: fixed;
+    z-index: 45;
+    padding: 12px;
+    border-radius: 22px;
+    background: linear-gradient(160deg, rgba(34, 52, 74, 0.68) 0%, rgba(20, 34, 50, 0.58) 100%);
+    backdrop-filter: blur(38px) saturate(200%);
+    -webkit-backdrop-filter: blur(38px) saturate(200%);
+    box-shadow: var(--glass-shadow);
+    display: none;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .glass-popover.open { display: flex; }
+
+  #scale-popover {
+    right: 72px;
+    bottom: 114px;
+    width: 224px;
+  }
+  #queue-popover {
+    right: 18px;
+    top: 58px;
+    width: 292px;
+    max-height: 360px;
+  }
+
+  .pop-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 6px 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .pop-header span.sub {
+    font-size: 10.5px;
+    font-family: ui-monospace, Consolas, monospace;
+    color: var(--text-muted);
+    font-weight: 400;
+  }
+
+  .pop-item {
+    width: 100%;
+    padding: 8px 12px;
+    border-radius: 12px;
+    border: none;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .pop-item:hover { background: rgba(255, 255, 255, 0.16); }
+  .pop-item.active {
+    background: rgba(246, 250, 255, 0.92);
+    color: #132234;
+    font-weight: 600;
+  }
+  #queue-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-y: auto;
+    max-height: 280px;
+  }
+
+  /* Update Banner & Toast Pill */
+  #update-banner {
+    position: fixed;
+    top: 58px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 50;
+    display: none;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px 8px 18px;
+    border-radius: 999px;
+    background: linear-gradient(160deg, rgba(38, 58, 82, 0.72), rgba(22, 36, 52, 0.64));
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--glass-shadow);
+    font-size: 12.5px;
+  }
+  #update-banner.show { display: flex; }
+
+  #toast {
+    position: fixed;
+    top: 62px;
+    left: 50%;
+    transform: translate(-50%, -8px);
+    z-index: 55;
+    padding: 7px 18px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-primary);
+    background: linear-gradient(160deg, rgba(36, 54, 76, 0.74), rgba(22, 36, 52, 0.62));
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--glass-shadow);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 200ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  /* Hide non-PiP controls in PiP mode */
+  .pip-only { display: none !important; }
+  body.pip-mode .pip-only { display: inline-flex !important; }
+  body.pip-mode .hide-in-pip { display: none !important; }
+  body:not(.has-video) .video-only { display: none !important; }
+
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+  svg.fill-only { fill: currentColor; stroke: none; }
+</style>
+</head>
+<body>
+  <!-- Atmospheric Liquid Glass Canvas -->
+  <div id="ambient-bg">
+    <div class="ambient-orb a"></div>
+    <div class="ambient-orb b"></div>
+    <div class="ambient-orb c"></div>
+  </div>
+
+  <!-- Frameless Window Resize Handles -->
+  <div class="resize-edge resize-n" data-dir="North"></div>
+  <div class="resize-edge resize-s" data-dir="South"></div>
+  <div class="resize-edge resize-w" data-dir="West"></div>
+  <div class="resize-edge resize-e" data-dir="East"></div>
+  <div class="resize-edge resize-nw" data-dir="NorthWest"></div>
+  <div class="resize-edge resize-ne" data-dir="NorthEast"></div>
+  <div class="resize-edge resize-sw" data-dir="SouthWest"></div>
+  <div class="resize-edge resize-se" data-dir="SouthEast"></div>
+
+  <!-- Top Floating Bar (merges cleanly into background / video) -->
+  <header id="top-bar">
+    <button class="glass-pill hide-in-pip" id="btn-open-top" title="Open video or audio file">
+      <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      Open
+    </button>
+
+    <div class="drag-strip" id="drag-strip">
+      <span id="track-title"></span>
+    </div>
+
+    <button class="glass-pill hide-in-pip" id="btn-queue" style="display:none" title="Play Queue">
+      <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+      <span id="queue-count">0</span>
+    </button>
+
+    <button class="glass-pill hide-in-pip" id="btn-pip-top" title="Picture-in-Picture (P)">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2.5"/><rect x="12" y="10" width="7" height="6" rx="1.2" fill="currentColor" stroke="none"/></svg>
+      PiP
+    </button>
+
+    <button class="glass-pill active pip-only" id="btn-pip-back" title="Back to Regular Window (P / Esc)">
+      <svg viewBox="0 0 24 24"><path d="M15 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5"/><path d="M14 14L8 8m0 0h5m-5 0v5"/></svg>
+      Back
+    </button>
+
+    <div class="win-controls">
+      <button class="win-btn hide-in-pip" id="btn-win-min" title="Minimize (opens PiP while playing)">
+        <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+      </button>
+      <button class="win-btn hide-in-pip" id="btn-win-max" title="Maximize / Restore">
+        <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+      </button>
+      <button class="win-btn close" id="btn-win-close" title="Close Rusty Player">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Media Stage -->
+  <main id="stage">
+    <video id="video-el" class="mode-fit" crossorigin="anonymous" playsinline></video>
+    <audio id="audio-el" crossorigin="anonymous"></audio>
+
+    <!-- Borderless Home Screen merged directly into the atmospheric backdrop -->
+    <section id="home-view">
+      <div class="logo-wrap">
+        <img src="/logo.png" alt="Rusty Player" draggable="false" />
+      </div>
+      <h1 class="home-title">Rusty Player</h1>
+      <p class="home-sub">Drop any video or audio file here — fast, native Rust</p>
+      <div class="home-actions">
+        <button class="glass-pill primary" id="btn-home-open">Open File</button>
+        <button class="glass-pill secondary-lg" id="btn-home-default">Set Default App</button>
+      </div>
+      <p class="home-hints">Space Play &nbsp;·&nbsp; Left/Right 10s &nbsp;·&nbsp; A Fit/Crop &nbsp;·&nbsp; P PiP &nbsp;·&nbsp; F Fullscreen</p>
+    </section>
+
+    <!-- Spatial Liquid Glass Audio Waveform Stage -->
+    <section id="audio-view">
+      <div class="audio-title" id="audio-title">Audio Track</div>
+      <div class="audio-meta" id="audio-meta">AUDIO</div>
+      <div class="waveform-capsule">
+        <canvas id="waveform-canvas"></canvas>
+      </div>
+    </section>
+  </main>
+
+  <!-- Large Centered Frosted Liquid Glass Play Orb (Paused Video) -->
+  <button id="center-play-orb" title="Play (Space)">
+    <svg class="fill-only" style="width:32px;height:32px;margin-left:4px" viewBox="0 0 24 24">
+      <path d="M7 4.8a1.2 1.2 0 0 1 1.82-1.03l11.2 7.2a1.2 1.2 0 0 1 0 2.06l-11.2 7.2A1.2 1.2 0 0 1 7 19.2z"/>
+    </svg>
+  </button>
+
+  <!-- Center Micro-Interaction Pulse -->
+  <div id="center-pulse"></div>
+
+  <!-- Floating Liquid Glass Bottom Controls -->
+  <div id="bottom-dock-wrap">
+    <div id="bottom-dock">
+      <div class="scrubber-row">
+        <span class="time-label" id="cur-time">00:00</span>
+        <div class="slider-track-wrap" id="timeline-wrap">
+          <div class="slider-rail">
+            <div class="slider-fill" id="timeline-fill"></div>
+            <div class="slider-thumb" id="timeline-thumb"></div>
+          </div>
+          <div id="scrub-tooltip">00:00</div>
+        </div>
+        <span class="time-label" id="dur-time">00:00</span>
+      </div>
+
+      <div class="controls-row">
+        <div class="controls-group">
+          <button class="glass-orb sm hide-in-pip" id="btn-prev" style="display:none" title="Previous">
+            <svg class="fill-only" viewBox="0 0 24 24"><rect x="4" y="5" width="2.4" height="14" rx="1"/><path d="M19 5.5v13l-10.5-6.5z"/></svg>
+          </button>
+
+          <button class="glass-orb hide-in-pip" id="btn-back10" title="Back 10s (Left)">
+            <svg viewBox="0 0 24 24" style="width:20px;height:20px">
+              <path d="M11 4.5A7.5 7.5 0 1 0 18.8 11" stroke-width="1.65"/>
+              <path d="M8.5 4.8L11.8 2.6v4.4z" fill="currentColor" stroke="none"/>
+              <text x="12" y="15.2" text-anchor="middle" font-size="7.8" font-weight="700" fill="currentColor" stroke="none" font-family="system-ui,sans-serif">10</text>
+            </svg>
+          </button>
+
+          <button class="glass-orb lg" id="btn-play" title="Play / Pause (Space)">
+            <svg id="icon-play" class="fill-only" style="width:18px;height:18px;margin-left:2px" viewBox="0 0 24 24"><path d="M7 4.8a1.2 1.2 0 0 1 1.82-1.03l11.2 7.2a1.2 1.2 0 0 1 0 2.06l-11.2 7.2A1.2 1.2 0 0 1 7 19.2z"/></svg>
+            <svg id="icon-pause" class="fill-only" style="width:18px;height:18px;display:none" viewBox="0 0 24 24"><rect x="6" y="4.5" width="4.2" height="15" rx="1.4"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.4"/></svg>
+          </button>
+
+          <button class="glass-orb hide-in-pip" id="btn-fwd10" title="Forward 10s (Right)">
+            <svg viewBox="0 0 24 24" style="width:20px;height:20px">
+              <path d="M13 4.5A7.5 7.5 0 1 1 5.2 11" stroke-width="1.65"/>
+              <path d="M15.5 4.8L12.2 2.6v4.4z" fill="currentColor" stroke="none"/>
+              <text x="12" y="15.2" text-anchor="middle" font-size="7.8" font-weight="700" fill="currentColor" stroke="none" font-family="system-ui,sans-serif">10</text>
+            </svg>
+          </button>
+
+          <button class="glass-orb sm hide-in-pip" id="btn-next" style="display:none" title="Next">
+            <svg class="fill-only" viewBox="0 0 24 24"><rect x="17.6" y="5" width="2.4" height="14" rx="1"/><path d="M5 5.5v13l10.5-6.5z"/></svg>
+          </button>
+
+          <div class="volume-wrap">
+            <button class="glass-orb sm" id="btn-mute" title="Mute / Unmute (M)">
+              <svg id="icon-vol" viewBox="0 0 24 24"><path d="M4 9.5h4l5-4v13l-5-4H4z" fill="currentColor" stroke="none"/><path d="M16.5 8.8a4.5 4.5 0 0 1 0 6.4M19.2 6.2a8 8 0 0 1 0 11.6"/></svg>
+            </button>
+            <div class="vol-track-wrap" id="vol-wrap" title="Volume & Audio Booster (0% – 300%)">
+              <div class="vol-rail">
+                <div class="vol-unity-notch"></div>
+                <div class="vol-fill-normal" id="vol-fill-normal"></div>
+                <div class="vol-fill-boost" id="vol-fill-boost"></div>
+                <div class="vol-thumb" id="vol-thumb"></div>
+              </div>
+            </div>
+            <span id="vol-pct">100%</span>
+          </div>
+        </div>
+
+        <div class="controls-group">
+          <button class="glass-pill hide-in-pip" id="btn-speed" style="height:30px;padding:0 12px;font-size:11.5px" title="Playback Speed">1x</button>
+
+          <button class="glass-orb sm hide-in-pip" id="btn-loop" title="Repeat Track">
+            <svg viewBox="0 0 24 24"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+          </button>
+
+          <button class="glass-pill hide-in-pip video-only" id="btn-scale" style="height:30px;padding:0 12px;font-size:11.5px" title="Video Fit / Crop / Stretch / Aspect (A)">
+            <svg viewBox="0 0 24 24" style="width:14px;height:14px"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 9h3m-3 0v3m10 3h-3m3 0v-3"/></svg>
+            <span id="scale-label">Fit</span>
+          </button>
+
+          <button class="glass-orb sm hide-in-pip" id="btn-pip-dock" title="Picture-in-Picture (P)">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2.5"/><rect x="12" y="10" width="7" height="6" rx="1.2" fill="currentColor" stroke="none"/></svg>
+          </button>
+
+          <button class="glass-orb sm hide-in-pip" id="btn-fullscreen" title="Fullscreen (F)">
+            <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          </button>
+
+          <button class="glass-orb sm pip-only" id="btn-pip-back-dock" title="Back to Regular Window">
+            <svg viewBox="0 0 24 24"><path d="M15 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5"/><path d="M14 14L8 8m0 0h5m-5 0v5"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Video Fit / Crop / Stretch Popover -->
+  <div class="glass-popover" id="scale-popover">
+    <div class="pop-header">
+      <span>Video Fit &amp; Aspect</span>
+      <span class="sub">Key: A</span>
+    </div>
+    <button class="pop-item active" data-scale="fit">Fit Screen (Default)</button>
+    <button class="pop-item" data-scale="crop">Fill / Crop Screen</button>
+    <button class="pop-item" data-scale="stretch">Stretch to Fill</button>
+    <button class="pop-item" data-scale="16-9">16:9 Widescreen</button>
+    <button class="pop-item" data-scale="4-3">4:3 Classic</button>
+    <button class="pop-item" data-scale="21-9">21:9 Cinema</button>
+    <button class="pop-item" data-scale="original">Original Size (1:1)</button>
+  </div>
+
+  <!-- Play Queue Popover -->
+  <div class="glass-popover" id="queue-popover">
+    <div class="pop-header">
+      <span>Play Queue</span>
+      <button class="glass-pill" id="btn-queue-add" style="height:24px;padding:0 10px;font-size:11px">+ Add</button>
+    </div>
+    <div id="queue-list"></div>
+  </div>
+
+  <!-- Update Available Liquid Glass Pill -->
+  <div id="update-banner">
+    <span id="update-text">New version available</span>
+    <button class="glass-pill primary" id="btn-update-now" style="height:28px;padding:0 14px;font-size:11.5px">Update Now</button>
+    <button class="glass-pill" id="btn-update-later" style="height:28px;padding:0 10px;font-size:11px">Later</button>
+  </div>
+
+  <!-- Status Toast -->
+  <div id="toast"></div>
+
+<script>
+(() => {
+  const sendIpc = (cmd, payload = {}) => {
+    try { window.ipc.postMessage(JSON.stringify({ cmd, ...payload })); } catch (_) {}
+  };
+
+  const videoEl = document.getElementById('video-el');
+  const audioEl = document.getElementById('audio-el');
+  const timelineWrap = document.getElementById('timeline-wrap');
+  const timelineFill = document.getElementById('timeline-fill');
+  const timelineThumb = document.getElementById('timeline-thumb');
+  const scrubTooltip = document.getElementById('scrub-tooltip');
+  const curTimeEl = document.getElementById('cur-time');
+  const durTimeEl = document.getElementById('dur-time');
+  const volWrap = document.getElementById('vol-wrap');
+  const volFillNormal = document.getElementById('vol-fill-normal');
+  const volFillBoost = document.getElementById('vol-fill-boost');
+  const volThumb = document.getElementById('vol-thumb');
+  const volPctEl = document.getElementById('vol-pct');
+  const btnMute = document.getElementById('btn-mute');
+  const iconPlay = document.getElementById('icon-play');
+  const iconPause = document.getElementById('icon-pause');
+  const trackTitleEl = document.getElementById('track-title');
+  const audioTitleEl = document.getElementById('audio-title');
+  const audioMetaEl = document.getElementById('audio-meta');
+  const waveCanvas = document.getElementById('waveform-canvas');
+  const waveCtx = waveCanvas.getContext('2d');
+  const scalePopover = document.getElementById('scale-popover');
+  const queuePopover = document.getElementById('queue-popover');
+  const queueListEl = document.getElementById('queue-list');
+  const toastEl = document.getElementById('toast');
+  const centerPulseEl = document.getElementById('center-pulse');
+
+  const SCALE_MODES = [
+    { id: 'fit', label: 'Fit', name: 'Fit Screen (Default)', cls: 'mode-fit' },
+    { id: 'crop', label: 'Crop', name: 'Fill / Crop Screen', cls: 'mode-crop' },
+    { id: 'stretch', label: 'Stretch', name: 'Stretch to Fill', cls: 'mode-stretch' },
+    { id: '16-9', label: '16:9', name: '16:9 Widescreen', cls: 'mode-16-9' },
+    { id: '4-3', label: '4:3', name: '4:3 Classic', cls: 'mode-4-3' },
+    { id: '21-9', label: '21:9', name: '21:9 Cinema', cls: 'mode-21-9' },
+    { id: 'original', label: '1:1', name: 'Original Size (1:1)', cls: 'mode-original' },
+  ];
+
+  const state = {
+    playlist: [],
+    currentIndex: -1,
+    activeMedia: null, // videoEl or audioEl
+    usingTranscode: false,
+    transcodeOffset: 0,
+    knownDuration: 0,
+    volumePct: 100,
+    muted: false,
+    speed: 1.0,
+    loop: false,
+    scaleIdx: 0,
+    pipMode: false,
+    fullscreen: false,
+    isScrubbing: false,
+    hideTimer: null,
+    toastTimer: null,
+  };
+
+  // --- Web Audio API 0%–300% Booster + Tanh Soft-Clipping Limiter + Live Analyser ---
+  let audioCtx = null;
+  let gainNode = null;
+  let shaperNode = null;
+  let analyserNode = null;
+  let freqData = null;
+  const connectedEls = new WeakSet();
+
+  function makeSoftClipCurve() {
+    const samples = 2048;
+    const curve = new Float32Array(samples);
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / samples - 1;
+      const ax = Math.abs(x);
+      if (ax <= 0.80) {
+        curve[i] = x;
+      } else {
+        const excess = ax - 0.80;
+        curve[i] = Math.sign(x) * (0.80 + 0.20 * Math.tanh(excess / 0.20));
+      }
+    }
+    return curve;
+  }
+
+  function ensureWebAudio(el) {
+    try {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AC();
+        gainNode = audioCtx.createGain();
+        shaperNode = audioCtx.createWaveShaper();
+        shaperNode.curve = makeSoftClipCurve();
+        shaperNode.oversample = '2x';
+        analyserNode = audioCtx.createAnalyser();
+        analyserNode.fftSize = 256;
+        analyserNode.smoothingTimeConstant = 0.78;
+        freqData = new Uint8Array(analyserNode.frequencyBinCount);
+
+        gainNode.connect(shaperNode);
+        shaperNode.connect(analyserNode);
+        analyserNode.connect(audioCtx.destination);
+      }
+      if (!connectedEls.has(el)) {
+        const src = audioCtx.createMediaElementSource(el);
+        src.connect(gainNode);
+        connectedEls.add(el);
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      applyVolume();
+    } catch (_) {}
+  }
+
+  function applyVolume() {
+    const eff = state.muted ? 0 : state.volumePct;
+    if (gainNode && audioCtx) {
+      gainNode.gain.setTargetAtTime(eff / 100, audioCtx.currentTime, 0.015);
+      videoEl.volume = 1;
+      audioEl.volume = 1;
+    } else {
+      const clamped = Math.min(1, eff / 100);
+      videoEl.volume = clamped;
+      audioEl.volume = clamped;
+    }
+    videoEl.muted = state.muted;
+    audioEl.muted = state.muted;
+
+    const pct = eff;
+    const frac = Math.max(0, Math.min(1, pct / 300));
+    const normalPct = Math.min(100, pct) / 300 * 100;
+    const boostPct = Math.max(0, pct - 100) / 300 * 100;
+
+    volFillNormal.style.width = `${normalPct}%`;
+    volFillBoost.style.width = `${boostPct}%`;
+    volThumb.style.left = `${frac * 100}%`;
+
+    const isBoost = !state.muted && state.volumePct > 100;
+    volThumb.classList.toggle('boosted', isBoost);
+    volPctEl.classList.toggle('boosted', isBoost);
+    btnMute.classList.toggle('boosted', isBoost);
+    volPctEl.textContent = state.muted ? '0%' : `${Math.round(state.volumePct)}%`;
+  }
+
+  function formatTime(secs) {
+    if (!Number.isFinite(secs) || secs < 0) return '00:00';
+    const total = Math.floor(secs);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(s).padStart(2, '0');
+    return h > 0 ? `${String(h).padStart(2, '0')}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+  }
+
+  function pulseCenter(svgHtml) {
+    centerPulseEl.innerHTML = svgHtml;
+    centerPulseEl.classList.remove('show');
+    void centerPulseEl.offsetWidth;
+    centerPulseEl.classList.add('show');
+  }
+
+  function revealControls() {
+    document.body.classList.remove('controls-hidden');
+    clearTimeout(state.hideTimer);
+    const playing = state.activeMedia && !state.activeMedia.paused;
+    const popOpen = scalePopover.classList.contains('open') || queuePopover.classList.contains('open');
+    if (document.body.classList.contains('has-video') && playing && !state.isScrubbing && !popOpen && !state.pipMode) {
+      state.hideTimer = setTimeout(() => {
+        document.body.classList.add('controls-hidden');
+      }, 2200);
+    }
+  }
+
+  function currentPos() {
+    if (!state.activeMedia) return 0;
+    return state.usingTranscode
+      ? state.transcodeOffset + (state.activeMedia.currentTime || 0)
+      : (state.activeMedia.currentTime || 0);
+  }
+
+  function currentDur() {
+    if (!state.activeMedia) return 0;
+    const d = state.activeMedia.duration;
+    if (Number.isFinite(d) && d > 0 && d !== Infinity) return d;
+    return state.knownDuration || 0;
+  }
+
+  function syncPlayStateUI() {
+    const paused = !state.activeMedia || state.activeMedia.paused;
+    document.body.classList.toggle('is-paused', paused);
+    iconPlay.style.display = paused ? 'block' : 'none';
+    iconPause.style.display = paused ? 'none' : 'block';
+    revealControls();
+  }
+
+  function seekTo(targetSecs) {
+    if (!state.activeMedia) return;
+    const dur = currentDur();
+    const clamped = Math.max(0, dur > 0 ? Math.min(dur, targetSecs) : targetSecs);
+    if (state.usingTranscode) {
+      const entry = state.playlist[state.currentIndex];
+      if (!entry) return;
+      const wasPlaying = !state.activeMedia.paused;
+      state.transcodeOffset = clamped;
+      state.activeMedia.src = `${entry.transcode_url}?start=${clamped.toFixed(2)}`;
+      state.activeMedia.playbackRate = state.speed;
+      if (wasPlaying) state.activeMedia.play().catch(() => {});
+    } else {
+      state.activeMedia.currentTime = clamped;
+    }
+    updateTimelineUI(clamped, dur);
+  }
+
+  function updateTimelineUI(pos, dur) {
+    curTimeEl.textContent = formatTime(pos);
+    durTimeEl.textContent = formatTime(dur);
+    const frac = dur > 0.05 ? Math.max(0, Math.min(1, pos / dur)) : 0;
+    timelineFill.style.width = `${frac * 100}%`;
+    timelineThumb.style.left = `${frac * 100}%`;
+  }
+
+  function togglePlayPause() {
+    if (!state.activeMedia) return;
+    ensureWebAudio(state.activeMedia);
+    if (state.activeMedia.paused) {
+      state.activeMedia.play().catch(() => {});
+      pulseCenter('<svg class="fill-only" style="width:24px;height:24px;margin-left:2px" viewBox="0 0 24 24"><path d="M7 4.8a1.2 1.2 0 0 1 1.82-1.03l11.2 7.2a1.2 1.2 0 0 1 0 2.06l-11.2 7.2A1.2 1.2 0 0 1 7 19.2z"/></svg>');
+    } else {
+      state.activeMedia.pause();
+      pulseCenter('<svg class="fill-only" style="width:24px;height:24px" viewBox="0 0 24 24"><rect x="6" y="4.5" width="4.2" height="15" rx="1.4"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.4"/></svg>');
+    }
+    syncPlayStateUI();
+  }
+
+  function playIndex(idx) {
+    const entry = state.playlist[idx];
+    if (!entry) return;
+    state.currentIndex = idx;
+    state.transcodeOffset = 0;
+    state.knownDuration = entry.duration_secs || 0;
+    state.usingTranscode = !!entry.needs_transcode;
+
+    // Reset both elements cleanly
+    videoEl.pause();
+    audioEl.pause();
+    videoEl.removeAttribute('src');
+    audioEl.removeAttribute('src');
+
+    const el = entry.is_video ? videoEl : audioEl;
+    state.activeMedia = el;
+
+    document.body.classList.add('has-media');
+    document.body.classList.toggle('has-video', !!entry.is_video);
+    document.body.classList.toggle('has-audio-only', !entry.is_video);
+    sendIpc('set_has_media', { has_media: true });
+
+    trackTitleEl.textContent = entry.title;
+    audioTitleEl.textContent = entry.title;
+    audioMetaEl.textContent = entry.format_label || 'AUDIO';
+
+    el.src = state.usingTranscode ? entry.transcode_url : entry.url;
+    el.loop = state.loop;
+    el.playbackRate = state.speed;
+    ensureWebAudio(el);
+    el.play().catch(() => {});
+
+    renderQueue();
+    syncPlayStateUI();
+    showToast(entry.title);
+  }
+
+  // Automatic FFmpeg transcode fallback if native <video> encounters an unsupported codec
+  videoEl.addEventListener('error', () => {
+    const entry = state.playlist[state.currentIndex];
+    if (entry && !state.usingTranscode) {
+      state.usingTranscode = true;
+      state.transcodeOffset = 0;
+      videoEl.src = entry.transcode_url;
+      videoEl.play().catch(() => {});
+      showToast('Streaming via FFmpeg engine');
+    }
+  });
+
+  [videoEl, audioEl].forEach(el => {
+    el.addEventListener('play', syncPlayStateUI);
+    el.addEventListener('pause', syncPlayStateUI);
+    el.addEventListener('loadedmetadata', () => {
+      if (el === state.activeMedia) {
+        updateTimelineUI(currentPos(), currentDur());
+      }
+    });
+    el.addEventListener('ended', () => {
+      if (el !== state.activeMedia) return;
+      if (state.loop) {
+        seekTo(0);
+        el.play().catch(() => {});
+      } else if (state.playlist.length > 1) {
+        playIndex((state.currentIndex + 1) % state.playlist.length);
+      } else {
+        syncPlayStateUI();
+      }
+    });
+  });
+
+  function renderQueue() {
+    const btnQ = document.getElementById('btn-queue');
+    const countEl = document.getElementById('queue-count');
+    const showNav = state.playlist.length > 1;
+    document.getElementById('btn-prev').style.display = showNav ? '' : 'none';
+    document.getElementById('btn-next').style.display = showNav ? '' : 'none';
+    btnQ.style.display = state.playlist.length > 0 ? '' : 'none';
+    countEl.textContent = String(state.playlist.length);
+
+    queueListEl.innerHTML = '';
+    state.playlist.forEach((item, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'pop-item' + (i === state.currentIndex ? ' active' : '');
+      btn.textContent = item.title;
+      btn.onclick = () => {
+        playIndex(i);
+        queuePopover.classList.remove('open');
+      };
+      queueListEl.appendChild(btn);
+    });
+  }
+
+  function applyScaleMode(idx) {
+    state.scaleIdx = (idx + SCALE_MODES.length) % SCALE_MODES.length;
+    const mode = SCALE_MODES[state.scaleIdx];
+    SCALE_MODES.forEach(m => videoEl.classList.remove(m.cls));
+    videoEl.classList.add(mode.cls);
+    document.getElementById('scale-label').textContent = mode.label;
+    document.querySelectorAll('#scale-popover .pop-item').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.scale === mode.id);
+    });
+  }
+
+  // --- Timeline Scrubbing ---
+  function timelineFracFromEvent(e) {
+    const r = timelineWrap.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+  }
+
+  timelineWrap.addEventListener('pointerdown', (e) => {
+    state.isScrubbing = true;
+    timelineWrap.classList.add('dragging');
+    timelineWrap.setPointerCapture(e.pointerId);
+    const dur = currentDur();
+    const target = timelineFracFromEvent(e) * dur;
+    updateTimelineUI(target, dur);
+    if (!state.usingTranscode) seekTo(target);
+  });
+  timelineWrap.addEventListener('pointermove', (e) => {
+    const dur = currentDur();
+    const frac = timelineFracFromEvent(e);
+    scrubTooltip.style.left = `${frac * 100}%`;
+    scrubTooltip.textContent = formatTime(frac * dur);
+    if (state.isScrubbing) {
+      const target = frac * dur;
+      updateTimelineUI(target, dur);
+      if (!state.usingTranscode) seekTo(target);
+    }
+  });
+  timelineWrap.addEventListener('pointerup', (e) => {
+    if (!state.isScrubbing) return;
+    state.isScrubbing = false;
+    timelineWrap.classList.remove('dragging');
+    const target = timelineFracFromEvent(e) * currentDur();
+    seekTo(target);
+    revealControls();
+  });
+
+  // --- Boostable 0% - 300% Volume Slider ---
+  let volDragging = false;
+  function updateVolFromEvent(e) {
+    const r = volWrap.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+    let raw = Math.round((frac * 300) / 5) * 5;
+    if (Math.abs(raw - 100) <= 5) raw = 100;
+    state.volumePct = raw;
+    if (raw > 0) state.muted = false;
+    applyVolume();
+  }
+  volWrap.addEventListener('pointerdown', (e) => {
+    volDragging = true;
+    volWrap.setPointerCapture(e.pointerId);
+    updateVolFromEvent(e);
+  });
+  volWrap.addEventListener('pointermove', (e) => { if (volDragging) updateVolFromEvent(e); });
+  volWrap.addEventListener('pointerup', () => { volDragging = false; });
+
+  // --- Wire UI Buttons ---
+  document.getElementById('btn-open-top').onclick = () => sendIpc('open_files');
+  document.getElementById('btn-home-open').onclick = () => sendIpc('open_files');
+  document.getElementById('btn-queue-add').onclick = () => sendIpc('open_files');
+  document.getElementById('btn-home-default').onclick = () => sendIpc('install_or_default_app');
+
+  document.getElementById('btn-win-min').onclick = () => sendIpc('minimize');
+  document.getElementById('btn-win-max').onclick = () => sendIpc('maximize');
+  document.getElementById('btn-win-close').onclick = () => sendIpc('close');
+
+  document.getElementById('btn-pip-top').onclick = () => sendIpc('enter_pip');
+  document.getElementById('btn-pip-dock').onclick = () => sendIpc('enter_pip');
+  document.getElementById('btn-pip-back').onclick = () => sendIpc('exit_pip');
+  document.getElementById('btn-pip-back-dock').onclick = () => sendIpc('exit_pip');
+  document.getElementById('btn-fullscreen').onclick = () => sendIpc('toggle_fullscreen');
+
+  document.getElementById('btn-play').onclick = togglePlayPause;
+  document.getElementById('center-play-orb').onclick = togglePlayPause;
+  document.getElementById('btn-prev').onclick = () => {
+    if (state.playlist.length > 1) playIndex((state.currentIndex - 1 + state.playlist.length) % state.playlist.length);
+  };
+  document.getElementById('btn-next').onclick = () => {
+    if (state.playlist.length > 1) playIndex((state.currentIndex + 1) % state.playlist.length);
+  };
+  document.getElementById('btn-back10').onclick = () => {
+    seekTo(currentPos() - 10);
+    pulseCenter('<span style="font-size:15px;font-weight:700">-10s</span>');
+    showToast('-10s');
+  };
+  document.getElementById('btn-fwd10').onclick = () => {
+    seekTo(currentPos() + 10);
+    pulseCenter('<span style="font-size:15px;font-weight:700">+10s</span>');
+    showToast('+10s');
+  };
+
+  btnMute.onclick = () => {
+    state.muted = !state.muted;
+    applyVolume();
+    showToast(state.muted ? 'Muted' : 'Unmuted');
+  };
+
+  document.getElementById('btn-loop').onclick = (e) => {
+    state.loop = !state.loop;
+    videoEl.loop = state.loop;
+    audioEl.loop = state.loop;
+    e.currentTarget.classList.toggle('on', state.loop);
+    showToast(state.loop ? 'Repeat On' : 'Repeat Off');
+  };
+
+  const SPEEDS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+  document.getElementById('btn-speed').onclick = (e) => {
+    const idx = SPEEDS.findIndex(s => Math.abs(s - state.speed) < 0.05);
+    state.speed = SPEEDS[(idx + 1) % SPEEDS.length];
+    videoEl.playbackRate = state.speed;
+    audioEl.playbackRate = state.speed;
+    e.currentTarget.textContent = `${state.speed}x`;
+    showToast(`Speed ${state.speed}x`);
+  };
+
+  document.getElementById('btn-scale').onclick = (e) => {
+    e.stopPropagation();
+    queuePopover.classList.remove('open');
+    scalePopover.classList.toggle('open');
+    revealControls();
+  };
+  document.querySelectorAll('#scale-popover .pop-item').forEach((btn, idx) => {
+    btn.onclick = () => {
+      applyScaleMode(idx);
+      scalePopover.classList.remove('open');
+      showToast(`Video: ${SCALE_MODES[idx].name}`);
+    };
+  });
+
+  document.getElementById('btn-queue').onclick = (e) => {
+    e.stopPropagation();
+    scalePopover.classList.remove('open');
+    queuePopover.classList.toggle('open');
+    revealControls();
+  };
+
+  document.getElementById('btn-update-now').onclick = (e) => {
+    e.currentTarget.textContent = 'Updating...';
+    e.currentTarget.disabled = true;
+    sendIpc('apply_update');
+  };
+  document.getElementById('btn-update-later').onclick = () => {
+    document.getElementById('update-banner').classList.remove('show');
+    sendIpc('dismiss_update');
+  };
+
+  // --- Frameless Dragging & Video Canvas Click/DoubleClick ---
+  document.getElementById('drag-strip').addEventListener('mousedown', (e) => {
+    if (e.button === 0 && e.detail === 1) sendIpc('drag_window');
+  });
+  document.getElementById('drag-strip').addEventListener('dblclick', () => {
+    if (state.pipMode) sendIpc('exit_pip');
+    else sendIpc('maximize');
+  });
+
+  document.getElementById('stage').addEventListener('mousedown', (e) => {
+    if (e.target.closest('button, .glass-popover, #home-view button')) return;
+    if (state.pipMode && e.button === 0) {
+      sendIpc('drag_window');
+    } else if (!document.body.classList.contains('has-media') && e.button === 0) {
+      sendIpc('drag_window');
+    }
+  });
+  document.getElementById('stage').addEventListener('click', (e) => {
+    if (e.target.closest('button, .glass-popover')) return;
+    scalePopover.classList.remove('open');
+    queuePopover.classList.remove('open');
+    if (document.body.classList.contains('has-media') && !state.pipMode) {
+      togglePlayPause();
+    }
+  });
+  document.getElementById('stage').addEventListener('dblclick', (e) => {
+    if (e.target.closest('button, .glass-popover')) return;
+    if (state.pipMode) sendIpc('exit_pip');
+    else if (document.body.classList.contains('has-media')) sendIpc('toggle_fullscreen');
+  });
+
+  document.querySelectorAll('.resize-edge').forEach(el => {
+    el.addEventListener('mousedown', (e) => {
+      if (e.button === 0) sendIpc('drag_resize', { dir: el.dataset.dir });
+    });
+  });
+
+  // Mouse activity auto-shows controls
+  window.addEventListener('mousemove', revealControls);
+  window.addEventListener('mousedown', revealControls);
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') { e.preventDefault(); togglePlayPause(); }
+    else if (e.code === 'ArrowRight') {
+      e.preventDefault();
+      seekTo(currentPos() + 10);
+      pulseCenter('<span style="font-size:15px;font-weight:700">+10s</span>');
+      showToast('+10s');
+    } else if (e.code === 'ArrowLeft') {
+      e.preventDefault();
+      seekTo(currentPos() - 10);
+      pulseCenter('<span style="font-size:15px;font-weight:700">-10s</span>');
+      showToast('-10s');
+    } else if (e.code === 'ArrowUp') {
+      e.preventDefault();
+      state.volumePct = Math.min(300, state.volumePct + 10);
+      state.muted = false;
+      applyVolume();
+      showToast(state.volumePct > 100 ? `Boost ${state.volumePct}%` : `Volume ${state.volumePct}%`);
+    } else if (e.code === 'ArrowDown') {
+      e.preventDefault();
+      state.volumePct = Math.max(0, state.volumePct - 10);
+      applyVolume();
+      showToast(`Volume ${state.volumePct}%`);
+    } else if (e.key === 'm' || e.key === 'M') {
+      btnMute.click();
+    } else if (e.key === 'p' || e.key === 'P') {
+      sendIpc(state.pipMode ? 'exit_pip' : 'enter_pip');
+    } else if (e.key === 'f' || e.key === 'F' || e.key === 'F11') {
+      e.preventDefault();
+      sendIpc('toggle_fullscreen');
+    } else if (e.key === 'a' || e.key === 'A') {
+      if (document.body.classList.contains('has-video')) {
+        applyScaleMode(state.scaleIdx + 1);
+        showToast(`Video: ${SCALE_MODES[state.scaleIdx].name}`);
+      }
+    } else if (e.key === 'Escape') {
+      if (scalePopover.classList.contains('open') || queuePopover.classList.contains('open')) {
+        scalePopover.classList.remove('open');
+        queuePopover.classList.remove('open');
+      } else if (state.fullscreen) {
+        sendIpc('toggle_fullscreen');
+      } else if (state.pipMode) {
+        sendIpc('exit_pip');
+      }
+    }
+  });
+
+  // --- 60fps UI Loop (Timeline + Frosted Liquid Glass Audio Waveform Capsule) ---
+  const barCount = 40;
+  const smoothBars = new Float32Array(barCount);
+
+  function renderFrame() {
+    if (state.activeMedia && !state.isScrubbing) {
+      updateTimelineUI(currentPos(), currentDur());
+    }
+
+    if (document.body.classList.contains('has-audio-only')) {
+      const rect = waveCanvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const cw = Math.max(1, Math.floor(rect.width * dpr));
+      const ch = Math.max(1, Math.floor(rect.height * dpr));
+      if (waveCanvas.width !== cw || waveCanvas.height !== ch) {
+        waveCanvas.width = cw;
+        waveCanvas.height = ch;
+      }
+      waveCtx.clearRect(0, 0, cw, ch);
+
+      if (analyserNode && freqData) {
+        analyserNode.getByteFrequencyData(freqData);
+      }
+
+      const playing = state.activeMedia && !state.activeMedia.paused;
+      const dur = currentDur();
+      const prog = dur > 0.05 ? Math.max(0, Math.min(1, currentPos() / dur)) : 0.45;
+      const playX = prog * cw;
+      const slot = cw / barCount;
+      const barW = Math.max(2.5 * dpr, Math.min(5.5 * dpr, slot * 0.44));
+      const midY = ch * 0.5;
+      const maxH = ch * 0.42;
+
+      for (let i = 0; i < barCount; i++) {
+        let target = 0.08;
+        if (playing && freqData) {
+          const bin = Math.min(freqData.length - 1, Math.floor(Math.pow(i / barCount, 1.5) * (freqData.length * 0.72)) + 1);
+          target = Math.max(0.10, (freqData[bin] / 255) * 0.95);
+        } else {
+          // Gentle sculpted ambient waveform when paused
+          target = 0.14 + 0.18 * Math.abs(Math.sin(i * 0.42 + 0.8));
+        }
+        smoothBars[i] = target > smoothBars[i]
+          ? smoothBars[i] * 0.45 + target * 0.55
+          : smoothBars[i] * 0.82 + target * 0.18;
+
+        const halfH = Math.max(3 * dpr, smoothBars[i] * maxH);
+        const x = i * slot + (slot - barW) * 0.5;
+        const played = (x + barW * 0.5) <= playX;
+        waveCtx.fillStyle = played
+          ? 'rgba(250, 253, 255, 0.94)'
+          : 'rgba(204, 222, 242, 0.36)';
+        waveCtx.beginPath();
+        waveCtx.roundRect(x, midY - halfH, barW, halfH * 2, barW * 0.5);
+        waveCtx.fill();
+      }
+
+      // Signature crimson playhead needle inside frosted waveform capsule
+      waveCtx.strokeStyle = '#ec4856';
+      waveCtx.lineWidth = 2 * dpr;
+      waveCtx.beginPath();
+      waveCtx.moveTo(playX, 6 * dpr);
+      waveCtx.lineTo(playX, ch - 6 * dpr);
+      waveCtx.stroke();
+    }
+
+    requestAnimationFrame(renderFrame);
+  }
+  requestAnimationFrame(renderFrame);
+
+  // --- Hooks called by Rust Host ---
+  window.__rustyLoadMedia = (items, playFirst) => {
+    const startIdx = state.playlist.length;
+    items.forEach(item => state.playlist.push(item));
+    renderQueue();
+    if (playFirst && startIdx < state.playlist.length) {
+      playIndex(startIdx);
+    }
+  };
+
+  window.__rustySetPip = (isPip) => {
+    state.pipMode = !!isPip;
+    document.body.classList.toggle('pip-mode', state.pipMode);
+    if (state.pipMode) {
+      scalePopover.classList.remove('open');
+      queuePopover.classList.remove('open');
+    }
+    revealControls();
+  };
+
+  window.__rustySetFullscreen = (isFs) => {
+    state.fullscreen = !!isFs;
+    document.body.classList.toggle('fullscreen-mode', state.fullscreen);
+  };
+
+  window.__rustySetInstalled = (isWindows, isInstalled) => {
+    const btn = document.getElementById('btn-home-default');
+    if (!isWindows) {
+      btn.style.display = 'none';
+    } else {
+      btn.style.display = '';
+      btn.textContent = isInstalled ? 'Set Default App' : 'Install to Windows';
+    }
+  };
+
+  window.__rustyShowUpdate = (version) => {
+    document.getElementById('update-text').textContent = `New version v${version} available`;
+    document.getElementById('update-banner').classList.add('show');
+  };
+
+  window.__rustyToast = (msg) => showToast(msg);
+
+  applyVolume();
+  sendIpc('ready');
+})();
+</script>
+</body>
+</html>

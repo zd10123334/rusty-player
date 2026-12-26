@@ -1,6 +1,6 @@
 [package]
 name = "rusty-player"
-version = "1.0.4"
+version = "1.1.0"
 edition = "2021"
 authors = ["The Servo Project Developers", "Zaid"]
 description = "Modern cross-platform Rust media framework, desktop media player (Audio Booster, PiP, Visualizer), and CLI media toolkit."
@@ -40,7 +40,9 @@ rodio = { version = "0.19", default-features = false, features = ["symphonia-all
 cpal = "0.15"
 rustfft = "6.2"
 
-# Modern Desktop GUI (Hardware-accelerated, PiP / Always-on-top, Drag & Drop)
+# Modern Desktop GUI (Native WebView2/WebKitGTK for real GPU backdrop-filter Liquid Glass + hardware video)
+tao = "0.30"
+wry = "0.47"
 eframe = { version = "0.29", default-features = true }
 egui = "0.29"
 rfd = "0.15"

@@ -10,6 +10,8 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
+use std::sync::OnceLock;
+
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
@@ -23,8 +25,7 @@ pub fn configure_background_cmd(cmd: &mut Command) {
     }
 }
 
-/// Locates `ffmpeg` or `ffprobe` on PATH or common Windows install paths (`C:\ffmpeg\bin`).
-pub fn find_tool(tool_name: &str) -> Option<PathBuf> {
+fn locate_tool_uncached(tool_name: &str) -> Option<PathBuf> {
     let exe_name = if cfg!(windows) {
         format!("{}.exe", tool_name)
     } else {
@@ -54,6 +55,24 @@ pub fn find_tool(tool_name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Locates `ffmpeg` or `ffprobe` on PATH or common Windows install paths (`C:\ffmpeg\bin`).
+/// Results for `ffmpeg` and `ffprobe` are cached in-process so seeks and file loads never
+/// spawn extra `-version` probe processes on the UI thread.
+pub fn find_tool(tool_name: &str) -> Option<PathBuf> {
+    static FFMPEG_CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    static FFPROBE_CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+    match tool_name {
+        "ffmpeg" => FFMPEG_CACHE
+            .get_or_init(|| locate_tool_uncached("ffmpeg"))
+            .clone(),
+        "ffprobe" => FFPROBE_CACHE
+            .get_or_init(|| locate_tool_uncached("ffprobe"))
+            .clone(),
+        other => locate_tool_uncached(other),
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

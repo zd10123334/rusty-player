@@ -6,7 +6,8 @@
 use crate::dsp::{AudioBoosterConfig, AudioDspProcessor, VisualizerAnalyzer, VisualizerSnapshot};
 use crate::tools::{configure_background_cmd, find_tool, inspect_media, MediaMetadata};
 use anyhow::{anyhow, Result};
-use crossbeam_channel::{bounded, Receiver};
+use crossbeam_channel::{bounded, Receiver, Sender};
+use egui::{Color32, ColorImage};
 use parking_lot::Mutex;
 use rodio::{OutputStream, OutputStreamHandle, Sink, Source};
 use std::collections::VecDeque;
@@ -21,12 +22,24 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-#[derive(Clone)]
+/// Decoded video frame already converted into GPU-ready `egui::ColorImage` on the background
+/// decoder thread, so the GUI thread performs ZERO pixel loops or heap copies during upload!
 pub struct VideoFrameRgba {
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    pub image: ColorImage,
     pub timestamp_secs: f64,
+}
+
+/// Kills and reaps an FFmpeg child process on a background thread so seeks and stops never
+/// block the UI thread waiting for OS process teardown.
+fn kill_child_async(mut child: Child) {
+    let _ = child.kill();
+    let _ = thread::Builder::new()
+        .name("ffmpeg-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
 }
 
 /// Wraps any Rodio `Source<Item = f32>` with our real-time Audio Booster, 3-band EQ, Soft Limiter, and FFT Visualizer tap.
@@ -185,6 +198,7 @@ impl<R: Read + Send + 'static> Source for RawPcmI16Source<R> {
 struct VideoWorkerHandle {
     stop_flag: Arc<AtomicBool>,
     rx: Receiver<VideoFrameRgba>,
+    recycle_tx: Sender<Vec<Color32>>,
     child: Arc<Mutex<Option<Child>>>,
     _join: JoinHandle<()>,
 }
@@ -192,10 +206,13 @@ struct VideoWorkerHandle {
 impl VideoWorkerHandle {
     fn stop(&self) {
         self.stop_flag.store(true, Ordering::SeqCst);
-        if let Some(mut child) = self.child.lock().take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(child) = self.child.lock().take() {
+            kill_child_async(child);
         }
+    }
+
+    fn recycle(&self, pixels: Vec<Color32>) {
+        let _ = self.recycle_tx.try_send(pixels);
     }
 }
 
@@ -206,7 +223,9 @@ pub struct MediaEngine {
     audio_child: Option<Child>,
     video_worker: Option<VideoWorkerHandle>,
     video_queue: VecDeque<VideoFrameRgba>,
-    pub current_frame: Option<VideoFrameRgba>,
+    /// Next un-uploaded video frame ready for the GUI thread to take and upload to GPU.
+    pub pending_upload_frame: Option<VideoFrameRgba>,
+    pub current_frame_ts: f64,
     pub metadata: Option<MediaMetadata>,
     pub current_path: Option<PathBuf>,
 
@@ -217,6 +236,10 @@ pub struct MediaEngine {
     playback_speed: f32,
     base_position_secs: f64,
     clock_started_at: Option<Instant>,
+    /// When starting/seeking a video, hold the presentation clock until Frame 0 arrives from
+    /// FFmpeg (capped at 450ms) so initial FFmpeg spin-up never triggers a burst of frame drops.
+    awaiting_first_video_frame: bool,
+    start_requested_at: Option<Instant>,
     pub loop_playback: bool,
 }
 
@@ -234,7 +257,8 @@ impl MediaEngine {
             audio_child: None,
             video_worker: None,
             video_queue: VecDeque::new(),
-            current_frame: None,
+            pending_upload_frame: None,
+            current_frame_ts: -1.0,
             metadata: None,
             current_path: None,
             booster_config: Arc::new(Mutex::new(AudioBoosterConfig::default())),
@@ -243,6 +267,8 @@ impl MediaEngine {
             playback_speed: 1.0,
             base_position_secs: 0.0,
             clock_started_at: None,
+            awaiting_first_video_frame: false,
+            start_requested_at: None,
             loop_playback: false,
         }
     }
@@ -254,14 +280,17 @@ impl MediaEngine {
         if let Some(sink) = self.sink.take() {
             sink.stop();
         }
-        if let Some(mut child) = self.audio_child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(child) = self.audio_child.take() {
+            kill_child_async(child);
         }
         self.video_queue.clear();
+        self.pending_upload_frame = None;
+        self.current_frame_ts = -1.0;
         self.analyzer.lock().clear();
         self.is_playing = false;
         self.clock_started_at = None;
+        self.awaiting_first_video_frame = false;
+        self.start_requested_at = None;
         self.base_position_secs = 0.0;
     }
 
@@ -269,7 +298,8 @@ impl MediaEngine {
         self.stop();
         let meta = inspect_media(path)?;
         self.current_path = Some(path.to_path_buf());
-        self.current_frame = None;
+        self.pending_upload_frame = None;
+        self.current_frame_ts = -1.0;
         self.metadata = Some(meta);
         self.start_from_position(0.0, true)?;
         Ok(())
@@ -285,18 +315,18 @@ impl MediaEngine {
             .clone()
             .ok_or_else(|| anyhow!("No media metadata"))?;
 
-        // Stop previous workers without clearing metadata or current_frame
+        // Stop previous workers non-blockingly without clearing metadata
         if let Some(vw) = self.video_worker.take() {
             vw.stop();
         }
         if let Some(sink) = self.sink.take() {
             sink.stop();
         }
-        if let Some(mut child) = self.audio_child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(child) = self.audio_child.take() {
+            kill_child_async(child);
         }
         self.video_queue.clear();
+        self.pending_upload_frame = None;
         self.analyzer.lock().clear();
 
         let clamped_start = if meta.duration_secs > 0.0 {
@@ -305,12 +335,16 @@ impl MediaEngine {
             start_secs.max(0.0)
         };
 
+        let will_have_video = meta.has_video && meta.width > 0 && meta.height > 0;
+
         // 1. Start Audio Pipeline
         if meta.has_audio {
             if let Some(ref handle) = self.stream_handle {
                 if let Ok(sink) = Sink::try_new(handle) {
                     sink.set_speed(self.playback_speed);
-                    if !auto_play {
+                    // Hold audio paused until first video frame arrives when playing video,
+                    // keeping A/V tightly locked from frame 0.
+                    if !auto_play || will_have_video {
                         sink.pause();
                     }
 
@@ -343,7 +377,8 @@ impl MediaEngine {
                             if clamped_start > 0.0 {
                                 cmd.args(["-ss", &format!("{:.3}", clamped_start)]);
                             }
-                            cmd.arg("-i")
+                            cmd.args(["-threads", "0"])
+                                .arg("-i")
                                 .arg(&path)
                                 .args([
                                     "-vn",
@@ -364,8 +399,12 @@ impl MediaEngine {
 
                             if let Ok(mut child) = cmd.spawn() {
                                 if let Some(stdout) = child.stdout.take() {
-                                    let pcm_src =
-                                        RawPcmI16Source::new(BufReader::new(stdout), sr, ch);
+                                    // Large 64 KB pipe buffer prevents audio underruns during bursty decode
+                                    let pcm_src = RawPcmI16Source::new(
+                                        BufReader::with_capacity(65536, stdout),
+                                        sr,
+                                        ch,
+                                    );
                                     let boosted = BoostedSource::new(
                                         pcm_src,
                                         Arc::clone(&self.booster_config),
@@ -387,14 +426,18 @@ impl MediaEngine {
         }
 
         // 2. Start Video Pipeline
-        if meta.has_video && meta.width > 0 && meta.height > 0 {
-            // Scale ultra-high resolutions (e.g., 4K) to max 1920px wide for smooth 60fps UI texture upload
-            let (out_w, out_h) = if meta.width > 1920 {
-                let scale = 1920.0 / meta.width as f64;
+        if will_have_video {
+            // Cap longest edge to 1280px (720p) with even dimensions so raw pipe IPC & GPU texture
+            // uploads run at ~3x lower memory bandwidth (~2.7MB/frame vs 8.3MB/frame), eliminating
+            // lag on 1080p60/4K videos while staying crisp with hardware bilinear filtering.
+            let max_dim = 1280u32;
+            let (out_w, out_h, needs_scale) = if meta.width > max_dim || meta.height > max_dim {
+                let scale = max_dim as f64 / (meta.width.max(meta.height) as f64);
+                let w = ((meta.width as f64 * scale).round() as u32).max(2) & !1;
                 let h = ((meta.height as f64 * scale).round() as u32).max(2) & !1;
-                (1920, h)
+                (w, h, true)
             } else {
-                (meta.width, meta.height)
+                (meta.width, meta.height, false)
             };
             let fps = if meta.fps > 0.5 && meta.fps <= 120.0 {
                 meta.fps
@@ -402,16 +445,25 @@ impl MediaEngine {
                 30.0
             };
 
-            self.video_worker = Self::spawn_video_worker(&path, clamped_start, out_w, out_h, fps);
+            self.video_worker =
+                Self::spawn_video_worker(&path, clamped_start, out_w, out_h, needs_scale, fps);
         }
 
         self.base_position_secs = clamped_start;
         self.is_playing = auto_play;
-        self.clock_started_at = if auto_play {
-            Some(Instant::now())
+        if auto_play && will_have_video && self.video_worker.is_some() {
+            self.awaiting_first_video_frame = true;
+            self.start_requested_at = Some(Instant::now());
+            self.clock_started_at = None;
         } else {
-            None
-        };
+            self.awaiting_first_video_frame = false;
+            self.start_requested_at = None;
+            self.clock_started_at = if auto_play {
+                Some(Instant::now())
+            } else {
+                None
+            };
+        }
 
         Ok(())
     }
@@ -421,11 +473,14 @@ impl MediaEngine {
         start_secs: f64,
         width: u32,
         height: u32,
+        needs_scale: bool,
         fps: f64,
     ) -> Option<VideoWorkerHandle> {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let child_holder: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
-        let (tx, rx) = bounded::<VideoFrameRgba>(24);
+        // Compact 8-frame bounded channel keeps RAM low (~25MB) and latency tight
+        let (tx, rx) = bounded::<VideoFrameRgba>(8);
+        let (recycle_tx, recycle_rx) = bounded::<Vec<Color32>>(8);
 
         let is_gif = path
             .extension()
@@ -442,25 +497,30 @@ impl MediaEngine {
                 let join = thread::spawn(move || {
                     let mut cmd = Command::new(ffmpeg);
                     configure_background_cmd(&mut cmd);
+                    // Hardware decode + multi-threading + fast seek before input
+                    cmd.args(["-hwaccel", "auto", "-threads", "0"]);
                     if start_secs > 0.0 {
                         cmd.args(["-ss", &format!("{:.3}", start_secs)]);
                     }
-                    cmd.arg("-i")
-                        .arg(&path_buf)
-                        .args([
-                            "-an",
+                    cmd.arg("-i").arg(&path_buf).arg("-an");
+                    if needs_scale {
+                        cmd.args([
                             "-vf",
-                            &format!("scale={}:{}", width, height),
-                            "-pix_fmt",
-                            "rgba",
-                            "-f",
-                            "rawvideo",
-                            "-loglevel",
-                            "quiet",
-                            "pipe:1",
-                        ])
-                        .stdout(Stdio::piped())
-                        .stderr(Stdio::null());
+                            &format!("scale={}:{}:flags=fast_bilinear", width, height),
+                        ]);
+                    }
+                    // Stream rgb24 (3 bytes/px instead of 4 = 25% less pipe traffic!)
+                    cmd.args([
+                        "-pix_fmt",
+                        "rgb24",
+                        "-f",
+                        "rawvideo",
+                        "-loglevel",
+                        "quiet",
+                        "pipe:1",
+                    ])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null());
 
                     let mut child = match cmd.spawn() {
                         Ok(c) => c,
@@ -472,22 +532,43 @@ impl MediaEngine {
                     };
                     *child_clone.lock() = Some(child);
 
-                    let mut reader = BufReader::with_capacity(width as usize * height as usize * 4, stdout);
-                    let frame_bytes = (width as usize) * (height as usize) * 4;
+                    let pixel_count = (width as usize) * (height as usize);
+                    let rgb_bytes = pixel_count * 3;
+                    let mut reader = BufReader::with_capacity(rgb_bytes.min(4 * 1024 * 1024), stdout);
+                    // Single reusable raw RGB24 read buffer — ZERO per-frame allocation for pipe reads!
+                    let mut rgb_buf = vec![0u8; rgb_bytes];
                     let mut frame_idx = 0u64;
 
                     while !stop_clone.load(Ordering::Relaxed) {
-                        let mut buf = vec![0u8; frame_bytes];
-                        if reader.read_exact(&mut buf).is_err() {
+                        if reader.read_exact(&mut rgb_buf).is_err() {
                             break;
                         }
+                        // Reuse a recycled Vec<Color32> whenever available; otherwise allocate exact capacity
+                        let mut pixels = match recycle_rx.try_recv() {
+                            Ok(mut v) if v.capacity() >= pixel_count => {
+                                v.clear();
+                                v
+                            }
+                            _ => Vec::with_capacity(pixel_count),
+                        };
+
+                        // Fast tight RGB24 -> opaque Color32 conversion on the background thread
+                        // (no alpha premultiplication math since video frames are 100% opaque!)
+                        for chunk in rgb_buf.chunks_exact(3) {
+                            pixels.push(Color32::from_rgb(chunk[0], chunk[1], chunk[2]));
+                        }
+
                         let ts = start_secs + (frame_idx as f64 / fps.max(1.0));
                         frame_idx += 1;
+                        let image = ColorImage {
+                            size: [width as usize, height as usize],
+                            pixels,
+                        };
                         if tx
                             .send(VideoFrameRgba {
                                 width,
                                 height,
-                                rgba: buf,
+                                image,
                                 timestamp_secs: ts,
                             })
                             .is_err()
@@ -496,15 +577,15 @@ impl MediaEngine {
                         }
                     }
 
-                    if let Some(mut c) = child_clone.lock().take() {
-                        let _ = c.kill();
-                        let _ = c.wait();
+                    if let Some(c) = child_clone.lock().take() {
+                        kill_child_async(c);
                     }
                 });
 
                 return Some(VideoWorkerHandle {
                     stop_flag,
                     rx,
+                    recycle_tx,
                     child: child_holder,
                     _join: join,
                 });
@@ -529,11 +610,13 @@ impl MediaEngine {
                             let w = vf.width();
                             let h = vf.height();
                             let rgba = vf.lock().pixels(0).to_vec();
+                            let image =
+                                ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
                             if tx
                                 .send(VideoFrameRgba {
                                     width: w,
                                     height: h,
-                                    rgba,
+                                    image,
                                     timestamp_secs: pts,
                                 })
                                 .is_err()
@@ -549,6 +632,7 @@ impl MediaEngine {
         Some(VideoWorkerHandle {
             stop_flag,
             rx,
+            recycle_tx,
             child: child_holder,
             _join: join,
         })
@@ -636,10 +720,8 @@ impl MediaEngine {
     /// Pumps decoded video frames synchronized to the master audio/wallclock timeline.
     /// Returns `true` if the track reached natural end-of-stream.
     pub fn tick(&mut self) -> bool {
-        let pos = self.position_secs();
-
         if let Some(ref vw) = self.video_worker {
-            while self.video_queue.len() < 16 {
+            while self.video_queue.len() < 6 {
                 match vw.rx.try_recv() {
                     Ok(frame) => self.video_queue.push_back(frame),
                     Err(_) => break,
@@ -647,23 +729,57 @@ impl MediaEngine {
             }
         }
 
+        // Release audio + presentation clock right when Frame 0 arrives from FFmpeg so
+        // startup latency never causes a catch-up stutter burst!
+        if self.awaiting_first_video_frame {
+            let timed_out = self
+                .start_requested_at
+                .map(|t| t.elapsed() >= Duration::from_millis(450))
+                .unwrap_or(true);
+            if !self.video_queue.is_empty() || timed_out {
+                self.awaiting_first_video_frame = false;
+                self.start_requested_at = None;
+                if self.is_playing {
+                    self.clock_started_at = Some(Instant::now());
+                    if let Some(ref sink) = self.sink {
+                        sink.play();
+                    }
+                }
+            }
+        }
+
+        let pos = self.position_secs();
+
         // Present first frame immediately if none displayed yet (e.g. paused after seek)
-        if self.current_frame.is_none() {
+        if self.current_frame_ts < 0.0 {
             if let Some(front) = self.video_queue.pop_front() {
-                self.current_frame = Some(front);
+                self.current_frame_ts = front.timestamp_secs;
+                if let Some(prev) = self.pending_upload_frame.replace(front) {
+                    if let Some(ref vw) = self.video_worker {
+                        vw.recycle(prev.image.pixels);
+                    }
+                }
             }
         }
 
         while let Some(front) = self.video_queue.front() {
             if front.timestamp_secs <= pos + 0.015 {
-                self.current_frame = self.video_queue.pop_front();
+                if let Some(next_frame) = self.video_queue.pop_front() {
+                    self.current_frame_ts = next_frame.timestamp_secs;
+                    if let Some(dropped) = self.pending_upload_frame.replace(next_frame) {
+                        // Recycle dropped frame buffer back to the decoder thread!
+                        if let Some(ref vw) = self.video_worker {
+                            vw.recycle(dropped.image.pixels);
+                        }
+                    }
+                }
             } else {
                 break;
             }
         }
 
         let dur = self.duration_secs();
-        if self.is_playing && dur > 0.2 && pos >= dur - 0.03 {
+        if self.is_playing && !self.awaiting_first_video_frame && dur > 0.2 && pos >= dur - 0.03 {
             if self.loop_playback {
                 let _ = self.start_from_position(0.0, true);
                 return false;
@@ -674,6 +790,20 @@ impl MediaEngine {
         }
 
         false
+    }
+
+    /// Takes ownership of the latest ready-to-upload `VideoFrameRgba` (if newer than the GPU texture).
+    pub fn take_pending_video_frame(&mut self) -> Option<VideoFrameRgba> {
+        self.pending_upload_frame.take()
+    }
+
+    /// Returns milliseconds until the next queued video frame is due (for smart sleep pacing).
+    pub fn next_video_frame_delay_ms(&self) -> Option<u64> {
+        let front = self.video_queue.front()?;
+        let pos = self.position_secs();
+        let diff_secs = ((front.timestamp_secs - pos) / (self.playback_speed.max(0.25) as f64))
+            .clamp(0.0, 0.05);
+        Some((diff_secs * 1000.0).round() as u64)
     }
 
     pub fn visualizer_snapshot(&self) -> VisualizerSnapshot {

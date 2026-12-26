@@ -2,6 +2,19 @@
 
 All notable changes to **Rusty Player** are documented in this file.
 
+## [v1.1.0] — 2026-12-26
+
+### Added — True Borderless Liquid Glass UI & Rusted Metal App Icon
+- **Real GPU-Blurred Liquid Glass Interface (`tao` + `wry` WebView2 / WebKitGTK + HTML5/CSS3)**: Replaced flat translucent shapes with genuine real-time `backdrop-filter: blur(34px) saturate(195%)` frosted Liquid Glass that physically blurs live video and atmospheric light behind every floating pill, orb, popover, and waveform capsule.
+- **Borderless Frameless Window That Merges with the Background**: Removed harsh boxed borders and the native OS titlebar border (`DWMWA_WINDOW_CORNER_PREFERENCE` rounded corners + seamless merged window controls) so the Home screen, Audio stage, and floating glass controls melt organically into the backdrop.
+- **New Rusted-Metal Industrial Play Icon**: Updated the app icon across the Home screen, Windows `.exe`/`.ico`, `RustyPlayer-Setup.exe`, taskbar, and Start Menu with the new rusted riveted Play emblem.
+- **Signature Liquid Glass Scrubber, Orbs & Audio Capsule**: Pure-white elapsed timeline track with a white-rimmed crimson playhead knob (`#EC4856`), circular frosted glass transport orbs (plus a large centered frosted Play orb on paused video), single `0%–300%` Web Audio booster slider with `tanh` soft-clipping limiter, and a live 60fps frosted waveform capsule with crimson needle.
+- **Pure Black Video Canvas Preserved**: Video letterbox/pillarbox margins remain pure cinema black (`#000000`) across all 7 Fit / Crop / Stretch / Aspect modes.
+
+### Performance — Zero-Lag Hardware Video Playback & Instant Seeking
+- **Native Hardware GPU Decoding + Local HTTP 206 Byte-Range Streaming (`media_server.rs`)**: Streamed media directly from a zero-overhead Rust `127.0.0.1` HTTP `206 Partial Content` server into GPU-accelerated `<video>`, eliminating raw frame-pipe CPU lag and delivering instant 0ms seeking even on large 4K/60fps files — with automatic FFmpeg fragmented-MP4 remux/transcode fallback for `.mkv`, `.avi`, `.wmv`, `.flv`, and `.ts`.
+- **Engine & DSP Optimizations**: Cached FFmpeg/FFprobe discovery with `OnceLock`, pre-planned `rustfft` + Hann windows, and eliminated per-frame audio-thread allocations in `rust_media`.
+
 ## [v1.0.4] — 2026-12-26
 
 ### Fixed

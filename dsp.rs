@@ -4,7 +4,7 @@
 // - Real-time FFT Spectrum Analyzer (32 logarithmic frequency bars) & Waveform Tap
 
 use parking_lot::Mutex;
-use rustfft::{num_complex::Complex, FftPlanner};
+use rustfft::{num_complex::Complex, Fft, FftPlanner};
 use std::collections::VecDeque;
 use std::f32::consts::PI;
 use std::sync::Arc;
@@ -180,9 +180,15 @@ impl Default for VisualizerSnapshot {
     }
 }
 
+const FFT_SIZE: usize = 1024;
+
 pub struct VisualizerAnalyzer {
     ring: VecDeque<f32>,
     smoothed_bars: [f32; 32],
+    fft: Arc<dyn Fft<f32>>,
+    hann_window: [f32; FFT_SIZE],
+    mono_scratch: Vec<f32>,
+    fft_scratch: Vec<Complex<f32>>,
 }
 
 impl Default for VisualizerAnalyzer {
@@ -193,15 +199,25 @@ impl Default for VisualizerAnalyzer {
 
 impl VisualizerAnalyzer {
     pub fn new() -> Self {
+        let mut planner = FftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(FFT_SIZE);
+        let mut hann_window = [0.0f32; FFT_SIZE];
+        for (i, w) in hann_window.iter_mut().enumerate() {
+            *w = 0.5 * (1.0 - (2.0 * PI * i as f32 / (FFT_SIZE - 1) as f32).cos());
+        }
         Self {
             ring: VecDeque::with_capacity(2048),
             smoothed_bars: [0.0; 32],
+            fft,
+            hann_window,
+            mono_scratch: vec![0.0; FFT_SIZE],
+            fft_scratch: vec![Complex::new(0.0, 0.0); FFT_SIZE],
         }
     }
 
     pub fn push_mono_samples(&mut self, samples: &[f32]) {
         for &s in samples {
-            if self.ring.len() >= 1024 {
+            if self.ring.len() >= FFT_SIZE {
                 self.ring.pop_front();
             }
             self.ring.push_back(s);
@@ -216,7 +232,7 @@ impl VisualizerAnalyzer {
     }
 
     pub fn compute_snapshot(&mut self) -> VisualizerSnapshot {
-        let n = 1024usize;
+        let n = FFT_SIZE;
         if self.ring.len() < 128 {
             for b in &mut self.smoothed_bars {
                 *b *= 0.85;
@@ -229,41 +245,36 @@ impl VisualizerAnalyzer {
             };
         }
 
-        let mut mono: Vec<f32> = self.ring.iter().copied().collect();
-        if mono.len() < n {
-            mono.resize(n, 0.0);
-        } else {
-            mono = mono[mono.len() - n..].to_vec();
+        // Fill reusable scratch buffer directly from ring without heap churn
+        self.mono_scratch.fill(0.0);
+        let ring_len = self.ring.len();
+        let skip = ring_len.saturating_sub(n);
+        for (dst, &src) in self
+            .mono_scratch
+            .iter_mut()
+            .zip(self.ring.iter().skip(skip))
+        {
+            *dst = src;
         }
 
         let mut peak = 0.0f32;
         let mut sum_sq = 0.0f32;
-        for &s in &mono {
+        for (i, &s) in self.mono_scratch.iter().enumerate() {
             peak = peak.max(s.abs());
             sum_sq += s * s;
+            self.fft_scratch[i] = Complex::new(s * self.hann_window[i], 0.0);
         }
-        let rms = (sum_sq / mono.len() as f32).sqrt();
+        let rms = (sum_sq / n as f32).sqrt();
 
         // Downsample 1024 -> 256 for waveform display
         let mut waveform = Vec::with_capacity(256);
-        for chunk in mono.chunks(4) {
+        for chunk in self.mono_scratch.chunks(4) {
             let avg = chunk.iter().sum::<f32>() / chunk.len() as f32;
             waveform.push(avg.clamp(-1.2, 1.2));
         }
 
-        // Hann-windowed 1024-point FFT
-        let mut buffer: Vec<Complex<f32>> = mono
-            .iter()
-            .enumerate()
-            .map(|(i, &s)| {
-                let w = 0.5 * (1.0 - (2.0 * PI * i as f32 / (n - 1) as f32).cos());
-                Complex::new(s * w, 0.0)
-            })
-            .collect();
-
-        let mut planner = FftPlanner::<f32>::new();
-        let fft = planner.plan_fft_forward(n);
-        fft.process(&mut buffer);
+        // Run pre-planned 1024-point FFT in-place (zero planner re-creation)
+        self.fft.process(&mut self.fft_scratch);
 
         let half = n / 2; // 512 bins
         let mut raw_bars = [0.0f32; 32];
@@ -277,7 +288,7 @@ impl VisualizerAnalyzer {
                 .min(half);
 
             let mut energy = 0.0f32;
-            for c in &buffer[start_bin..end_bin] {
+            for c in &self.fft_scratch[start_bin..end_bin] {
                 energy = energy.max(c.norm() / (n as f32 * 0.18));
             }
             // Apply mild perceptual tilt so highs remain lively
@@ -311,6 +322,7 @@ pub struct AudioDspProcessor {
     mid_states: Vec<BiquadState>,
     treble_states: Vec<BiquadState>,
     analyzer: Arc<Mutex<VisualizerAnalyzer>>,
+    mono_tap: Vec<f32>,
 }
 
 impl AudioDspProcessor {
@@ -327,6 +339,7 @@ impl AudioDspProcessor {
             mid_states: vec![BiquadState::default(); ch],
             treble_states: vec![BiquadState::default(); ch],
             analyzer,
+            mono_tap: Vec::with_capacity(256),
         }
     }
 
@@ -340,12 +353,22 @@ impl AudioDspProcessor {
             return;
         }
 
-        let bass_c = BiquadCoeffs::low_shelf(self.sample_rate, 110.0, cfg.bass_db);
-        let mid_c = BiquadCoeffs::peaking(self.sample_rate, 1100.0, 0.9, cfg.mid_db);
-        let treble_c = BiquadCoeffs::high_shelf(self.sample_rate, 7500.0, cfg.treble_db);
         let use_eq = cfg.bass_db.abs() >= 0.05
             || cfg.mid_db.abs() >= 0.05
             || cfg.treble_db.abs() >= 0.05;
+        let (bass_c, mid_c, treble_c) = if use_eq {
+            (
+                BiquadCoeffs::low_shelf(self.sample_rate, 110.0, cfg.bass_db),
+                BiquadCoeffs::peaking(self.sample_rate, 1100.0, 0.9, cfg.mid_db),
+                BiquadCoeffs::high_shelf(self.sample_rate, 7500.0, cfg.treble_db),
+            )
+        } else {
+            (
+                BiquadCoeffs::identity(),
+                BiquadCoeffs::identity(),
+                BiquadCoeffs::identity(),
+            )
+        };
 
         let effective_gain = if cfg.loudness_punch {
             cfg.gain * 1.35
@@ -353,7 +376,7 @@ impl AudioDspProcessor {
             cfg.gain
         };
 
-        let mut mono_tap = Vec::with_capacity(samples.len() / self.channels + 1);
+        self.mono_tap.clear();
 
         for frame in samples.chunks_mut(self.channels) {
             let mut mono_sum = 0.0f32;
@@ -368,7 +391,7 @@ impl AudioDspProcessor {
                 x *= effective_gain;
 
                 if cfg.soft_limiter {
-                    // Transparent below 0.85, smooth hyperbolic saturation above 0.85 so 200%-400% boost never crackles!
+                    // Transparent below 0.80, smooth hyperbolic saturation above 0.80 so 200%-400% boost never crackles!
                     x = soft_clip(x);
                 } else {
                     x = x.clamp(-1.0, 1.0);
@@ -377,11 +400,11 @@ impl AudioDspProcessor {
                 *sample = x;
                 mono_sum += x;
             }
-            mono_tap.push(mono_sum / frame.len() as f32);
+            self.mono_tap.push(mono_sum / frame.len() as f32);
         }
 
         if let Some(mut guard) = self.analyzer.try_lock() {
-            guard.push_mono_samples(&mono_tap);
+            guard.push_mono_samples(&self.mono_tap);
         }
     }
 }

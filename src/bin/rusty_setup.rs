@@ -39,9 +39,9 @@ struct RustySetupApp {
 impl RustySetupApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut visuals = egui::Visuals::dark();
-        visuals.window_fill = Color32::from_rgb(14, 17, 26);
+        visuals.window_fill = Color32::from_rgb(28, 46, 68);
         visuals.panel_fill = Color32::TRANSPARENT;
-        visuals.selection.bg_fill = Color32::from_rgb(238, 100, 48);
+        visuals.selection.bg_fill = Color32::from_rgb(236, 72, 86);
         cc.egui_ctx.set_visuals(visuals);
 
         let logo_texture = image::load_from_memory(EMBEDDED_ICON_PNG)
@@ -110,12 +110,12 @@ impl eframe::App for RustySetupApp {
                 let rect = ui.available_rect_before_wrap();
                 let painter = ui.painter_at(rect);
 
-                // Midnight-indigo -> deep-ember gradient background
+                // Liquid Glass slate-blue atmospheric gradient background
                 let mut mesh = Mesh::default();
-                mesh.colored_vertex(rect.left_top(), Color32::from_rgb(12, 16, 28));
-                mesh.colored_vertex(rect.right_top(), Color32::from_rgb(24, 18, 38));
-                mesh.colored_vertex(rect.right_bottom(), Color32::from_rgb(38, 20, 26));
-                mesh.colored_vertex(rect.left_bottom(), Color32::from_rgb(16, 12, 24));
+                mesh.colored_vertex(rect.left_top(), Color32::from_rgb(44, 72, 102));
+                mesh.colored_vertex(rect.right_top(), Color32::from_rgb(56, 86, 118));
+                mesh.colored_vertex(rect.right_bottom(), Color32::from_rgb(30, 52, 76));
+                mesh.colored_vertex(rect.left_bottom(), Color32::from_rgb(24, 42, 64));
                 mesh.add_triangle(0, 1, 2);
                 mesh.add_triangle(0, 2, 3);
                 painter.add(Shape::mesh(mesh));
@@ -145,12 +145,12 @@ impl eframe::App for RustySetupApp {
                         ui.add_space(18.0);
 
                         egui::Frame::none()
-                            .fill(Color32::from_rgba_unmultiplied(18, 22, 34, 210))
+                            .fill(Color32::from_rgba_unmultiplied(150, 178, 208, 46))
                             .stroke(Stroke::new(
-                                1.0_f32,
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+                                1.1_f32,
+                                Color32::from_rgba_unmultiplied(240, 248, 255, 130),
                             ))
-                            .rounding(Rounding::same(12.0))
+                            .rounding(Rounding::same(18.0))
                             .inner_margin(egui::Margin::same(18.0))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
