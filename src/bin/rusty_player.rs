@@ -18,7 +18,7 @@ use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{Fullscreen, Icon, ResizeDirection, Window, WindowBuilder};
-use wry::{DragDropEvent, WebContext, WebViewBuilder};
+use wry::{DragDropEvent, Rect as WryRect, WebContext, WebViewBuilder};
 
 #[cfg(target_os = "linux")]
 use tao::platform::unix::WindowExtUnix;
@@ -55,9 +55,12 @@ mod win32_native {
 
     // Windows 11 DWM rounded corners + borderless frame integration
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_DONOTROUND: u32 = 1;
     const DWMWCP_ROUND: u32 = 2;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+    const HWND_TOP: HWND = ptr::null_mut();
 
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -104,6 +107,41 @@ mod win32_native {
                 DWMWA_BORDER_COLOR,
                 (&no_border as *const u32) as *const c_void,
                 std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+
+    pub fn set_rounded_corners(hwnd_raw: isize, rounded: bool) {
+        let hwnd = hwnd_raw as HWND;
+        unsafe {
+            let pref = if rounded {
+                DWMWCP_ROUND
+            } else {
+                DWMWCP_DONOTROUND
+            };
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&pref as *const u32) as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+
+    /// Synchronously sizes the frameless HWND to cover the exact monitor bounds so Windows
+    /// never leaves an unexpanded/transparent area when entering fullscreen.
+    pub fn force_fullscreen_rect(hwnd_raw: isize, x: i32, y: i32, w: i32, h: i32) {
+        let hwnd = hwnd_raw as HWND;
+        unsafe {
+            set_rounded_corners(hwnd_raw, false);
+            SetWindowPos(
+                hwnd,
+                HWND_TOP,
+                x,
+                y,
+                w,
+                h,
+                SWP_FRAMECHANGED | SWP_SHOWWINDOW,
             );
         }
     }
@@ -169,6 +207,7 @@ enum UserEvent {
 struct WindowState {
     pip_mode: bool,
     is_fullscreen: bool,
+    was_maximized_before_fs: bool,
     is_windows_installed: bool,
     has_media: bool,
     last_normal_size: PhysicalSize<u32>,
@@ -176,6 +215,16 @@ struct WindowState {
     pip_cooldown: Option<Instant>,
     available_update: Option<UpdateInfo>,
     update_in_progress: bool,
+}
+
+fn sync_webview_bounds(webview: &wry::WebView, width: u32, height: u32) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let _ = webview.set_bounds(WryRect {
+        position: wry::dpi::PhysicalPosition::new(0, 0).into(),
+        size: wry::dpi::PhysicalSize::new(width, height).into(),
+    });
 }
 
 fn load_window_icon() -> Option<Icon> {
@@ -468,6 +517,7 @@ fn main() {
     let mut st = WindowState {
         pip_mode: false,
         is_fullscreen: false,
+        was_maximized_before_fs: false,
         is_windows_installed: is_installed_in_windows(),
         has_media: false,
         last_normal_size: window.inner_size(),
@@ -510,6 +560,9 @@ fn main() {
                         window.set_maximized(false);
                         window.set_inner_size(LogicalSize::new(PIP_WIDTH, PIP_HEIGHT));
                     }
+                } else {
+                    // Always keep WebView2 bounds locked to the exact HWND client dimensions
+                    sync_webview_bounds(&webview, new_size.width, new_size.height);
                 }
             }
             Event::UserEvent(user_ev) => match user_ev {
@@ -644,12 +697,60 @@ fn main() {
                             if st.pip_mode {
                                 exit_pip(&window, &webview, &mut st, &in_pip_flag);
                             }
-                            st.is_fullscreen = !st.is_fullscreen;
-                            window.set_fullscreen(if st.is_fullscreen {
-                                Some(Fullscreen::Borderless(None))
+                            let entering = !st.is_fullscreen;
+                            st.is_fullscreen = entering;
+
+                            if entering {
+                                st.was_maximized_before_fs = window.is_maximized();
+                                if !st.was_maximized_before_fs && !window.is_minimized() {
+                                    let sz = window.inner_size();
+                                    if sz.width > 300 && sz.height > 200 {
+                                        st.last_normal_size = sz;
+                                    }
+                                    if let Ok(pos) = window.outer_position() {
+                                        if pos.x > -4000 && pos.y > -4000 {
+                                            st.last_normal_pos = Some(pos);
+                                        }
+                                    }
+                                }
+                                if st.was_maximized_before_fs {
+                                    window.set_maximized(false);
+                                }
+
+                                let mon = window
+                                    .current_monitor()
+                                    .or_else(|| window.primary_monitor());
+                                window.set_fullscreen(Some(Fullscreen::Borderless(mon.clone())));
+
+                                if let Some(m) = mon {
+                                    let mpos = m.position();
+                                    let msz = m.size();
+                                    #[cfg(windows)]
+                                    win32_native::force_fullscreen_rect(
+                                        main_hwnd,
+                                        mpos.x,
+                                        mpos.y,
+                                        msz.width as i32,
+                                        msz.height as i32,
+                                    );
+                                    sync_webview_bounds(&webview, msz.width, msz.height);
+                                }
                             } else {
-                                None
-                            });
+                                window.set_fullscreen(None);
+                                #[cfg(windows)]
+                                win32_native::set_rounded_corners(main_hwnd, true);
+                                if st.was_maximized_before_fs {
+                                    window.set_maximized(true);
+                                } else {
+                                    window.set_inner_size(st.last_normal_size);
+                                    if let Some(pos) = st.last_normal_pos {
+                                        window.set_outer_position(pos);
+                                    }
+                                }
+                                let sz = window.inner_size();
+                                sync_webview_bounds(&webview, sz.width, sz.height);
+                            }
+
                             let _ = webview.evaluate_script(&format!(
                                 "window.__rustySetFullscreen({});",
                                 st.is_fullscreen

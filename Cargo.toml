@@ -1,6 +1,6 @@
 [package]
 name = "rusty-player"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 authors = ["The Servo Project Developers", "Zaid"]
 description = "Modern cross-platform Rust media framework, desktop media player (Audio Booster, PiP, Visualizer), and CLI media toolkit."

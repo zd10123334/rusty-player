@@ -2,6 +2,12 @@
 
 All notable changes to **Rusty Player** are documented in this file.
 
+## [v1.1.1] — 2026-12-26
+
+### Fixed
+- **Windows Borderless Fullscreen Sizing & WebView2 Bounds**: Fixed fullscreen mode hiding the taskbar without expanding the player surface across the entire monitor. Fullscreen now synchronously sizes the frameless Win32 window to exact monitor bounds, disables DWM corner rounding while fullscreen, and locks WebView2 bounds to the full viewport on every resize and fullscreen transition.
+- **Rust Edition 2024 & Setup Wizard Polish**: Upgraded the crate to Rust Edition 2024 (`rustc 1.101.0`) and refreshed the Windows Setup wizard to match the borderless slate-and-crimson Liquid Glass theme.
+
 ## [v1.1.0] — 2026-12-26
 
 ### Added — True Borderless Liquid Glass UI & Rusted Metal App Icon
