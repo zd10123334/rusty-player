@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <img src="../screenshots/video-playback.png" width="780" alt="Rusty Player أثناء تشغيل الفيديو مع شريط التحكم العائم">
+  <img src="../screenshots/video-playback-v1.1.png" width="780" alt="Rusty Player أثناء تشغيل الفيديو مع شريط التحكم العائم">
   <br>
   <sub>شريط تحكم زجاجي عائم فوق الفيديو المباشر — يختفي تلقائياً أثناء المشاهدة مع أيقونات متجهة حادة.</sub>
 </p>
@@ -55,21 +55,21 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="../screenshots/home.png" alt="الشاشة الرئيسية">
+      <img src="../screenshots/home-v1.1.png" alt="الشاشة الرئيسية">
       <br><sub>شاشة رئيسية متدرّجة نظيفة مع السحب والإفلات وزر التطبيق الافتراضي</sub>
     </td>
     <td align="center" width="50%">
-      <img src="../screenshots/video-playback.png" alt="تشغيل الفيديو">
+      <img src="../screenshots/video-playback-v1.1.png" alt="تشغيل الفيديو">
       <br><sub>شريط عائم بأيقونات 10 ثوانٍ ومضخّم صوت 0–300% ووضع PiP</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="../screenshots/audio-player.png" alt="محلل الطيف الصوتي">
+      <img src="../screenshots/audio-player-v1.1.png" alt="محلل الطيف الصوتي">
       <br><sub>محلل طيف صوتي فوري (FFT) من 32 نطاقاً للمقاطع الصوتية</sub>
     </td>
     <td align="center" width="50%">
-      <img src="../screenshots/setup-wizard.png" width="380" alt="مثبّت ويندوز">
+      <img src="../screenshots/setup-wizard-v1.1.png" width="380" alt="مثبّت ويندوز">
       <br><sub>مثبّت مستقل <code>RustyPlayer-Setup.exe</code> مع شاشة التعيين كتطبيق افتراضي بعد التثبيت</sub>
     </td>
   </tr>

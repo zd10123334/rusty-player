@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <img src="../screenshots/video-playback.png" width="780" alt="Rusty Player 播放界面与悬浮控制栏">
+  <img src="../screenshots/video-playback-v1.1.png" width="780" alt="Rusty Player 播放界面与悬浮控制栏">
   <br>
   <sub>悬浮毛玻璃控制栏覆盖于视频之上 — 观看时自动隐藏，配备自绘清晰矢量图标。</sub>
 </p>
@@ -52,21 +52,21 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="../screenshots/home.png" alt="Rusty Player 主界面">
+      <img src="../screenshots/home-v1.1.png" alt="Rusty Player 主界面">
       <br><sub>简洁渐变主界面，支持文件拖放与默认应用快捷按钮</sub>
     </td>
     <td align="center" width="50%">
-      <img src="../screenshots/video-playback.png" alt="视频播放界面">
+      <img src="../screenshots/video-playback-v1.1.png" alt="视频播放界面">
       <br><sub>悬浮毛玻璃控制栏、10 秒跳转图标、0–300% 音量增强与 PiP</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="../screenshots/audio-player.png" alt="音频实时频谱">
+      <img src="../screenshots/audio-player-v1.1.png" alt="音频实时频谱">
       <br><sub>32 段实时 FFT 音频频谱可视化</sub>
     </td>
     <td align="center" width="50%">
-      <img src="../screenshots/setup-wizard.png" width="380" alt="Windows 安装向导">
+      <img src="../screenshots/setup-wizard-v1.1.png" width="380" alt="Windows 安装向导">
       <br><sub>独立 <code>RustyPlayer-Setup.exe</code> 安装器与安装后默认应用提示页</sub>
     </td>
   </tr>

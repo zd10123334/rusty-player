@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="../screenshots/video-playback.png" width="780" alt="Rusty Player mit schwebender Steuerungsleiste">
+  <img src="../screenshots/video-playback-v1.1.png" width="780" alt="Rusty Player mit schwebender Steuerungsleiste">
   <br>
   <sub>Schwebende Glas-Steuerungsleiste über dem Video — blendet sich während der Wiedergabe automatisch aus, mit scharfen Vektor-Icons.</sub>
 </p>
@@ -53,21 +53,21 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="../screenshots/home.png" alt="Startbildschirm">
+      <img src="../screenshots/home-v1.1.png" alt="Startbildschirm">
       <br><sub>Aufgeräumter Verlaufshintergrund mit Drag-and-Drop &amp; Standard-App-Button</sub>
     </td>
     <td align="center" width="50%">
-      <img src="../screenshots/video-playback.png" alt="Videowiedergabe">
+      <img src="../screenshots/video-playback-v1.1.png" alt="Videowiedergabe">
       <br><sub>Schwebendes Dock mit 10s-Icons, 0–300 % Audio-Boost &amp; PiP</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="../screenshots/audio-player.png" alt="Audio-Visualizer">
+      <img src="../screenshots/audio-player-v1.1.png" alt="Audio-Visualizer">
       <br><sub>Echtzeit-32-Band-FFT-Spektrum für Audiotracks</sub>
     </td>
     <td align="center" width="50%">
-      <img src="../screenshots/setup-wizard.png" width="380" alt="Windows-Setup">
+      <img src="../screenshots/setup-wizard-v1.1.png" width="380" alt="Windows-Setup">
       <br><sub>Eigenständige <code>RustyPlayer-Setup.exe</code> mit Standard-App-Abfrage nach dem Setup</sub>
     </td>
   </tr>

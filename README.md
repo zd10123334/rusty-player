@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/video-playback.png" width="780" alt="Rusty Player playing HD video with floating glass controls, 10s skip icons, 0-300% boostable volume slider, and PiP button">
+  <img src="docs/screenshots/video-playback-v1.1.png" width="780" alt="Rusty Player playing HD video with floating glass controls, 10s skip icons, 0-300% boostable volume slider, and PiP button">
   <br>
   <sub>Floating glass transport dock over live video playback — auto-hides cleanly while watching, with crisp custom vector icons.</sub>
 </p>
@@ -54,21 +54,21 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/home.png" alt="Rusty Player Home Screen">
+      <img src="docs/screenshots/home-v1.1.png" alt="Rusty Player Home Screen">
       <br><sub>Clean gradient home screen with drag-and-drop &amp; Default App button</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/video-playback.png" alt="Video Playback with Floating Controls">
+      <img src="docs/screenshots/video-playback-v1.1.png" alt="Video Playback with Floating Controls">
       <br><sub>Floating glass dock with 10s skip icons, 0–300% volume booster &amp; PiP</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/audio-player.png" alt="Live Audio FFT Visualizer Stage">
+      <img src="docs/screenshots/audio-player-v1.1.png" alt="Live Audio FFT Visualizer Stage">
       <br><sub>Real-time 32-band FFT spectrum visualizer for audio tracks</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/setup-wizard.png" width="380" alt="Rusty Player Windows Setup Wizard">
+      <img src="docs/screenshots/setup-wizard-v1.1.png" width="380" alt="Rusty Player Windows Setup Wizard">
       <br><sub>Standalone <code>RustyPlayer-Setup.exe</code> with post-install Default App prompt</sub>
     </td>
   </tr>

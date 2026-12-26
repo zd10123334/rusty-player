@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="../screenshots/video-playback.png" width="780" alt="Rusty Player reproduciendo video con controles flotantes">
+  <img src="../screenshots/video-playback-v1.1.png" width="780" alt="Rusty Player reproduciendo video con controles flotantes">
   <br>
   <sub>Barra flotante translúcida sobre el video — se oculta automáticamente al reproducir, con iconos vectoriales nítidos.</sub>
 </p>
@@ -53,21 +53,21 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="../screenshots/home.png" alt="Pantalla principal">
+      <img src="../screenshots/home-v1.1.png" alt="Pantalla principal">
       <br><sub>Pantalla principal con degradado, arrastrar/soltar y botón de App predeterminada</sub>
     </td>
     <td align="center" width="50%">
-      <img src="../screenshots/video-playback.png" alt="Reproducción de video">
+      <img src="../screenshots/video-playback-v1.1.png" alt="Reproducción de video">
       <br><sub>Barra flotante con iconos de 10s, amplificador 0–300% y PiP</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="../screenshots/audio-player.png" alt="Visualizador de audio">
+      <img src="../screenshots/audio-player-v1.1.png" alt="Visualizador de audio">
       <br><sub>Visualizador FFT de 32 bandas en tiempo real para pistas de audio</sub>
     </td>
     <td align="center" width="50%">
-      <img src="../screenshots/setup-wizard.png" width="380" alt="Asistente de instalación en Windows">
+      <img src="../screenshots/setup-wizard-v1.1.png" width="380" alt="Asistente de instalación en Windows">
       <br><sub><code>RustyPlayer-Setup.exe</code> independiente con pantalla de App predeterminada</sub>
     </td>
   </tr>

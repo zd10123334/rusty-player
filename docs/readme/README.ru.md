@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="../screenshots/video-playback.png" width="780" alt="Rusty Player с плавающей панелью управления">
+  <img src="../screenshots/video-playback-v1.1.png" width="780" alt="Rusty Player с плавающей панелью управления">
   <br>
   <sub>Полупрозрачная плавающая панель поверх видео — автоматически скрывается при просмотре, с чёткими векторными иконками.</sub>
 </p>
@@ -53,21 +53,21 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="../screenshots/home.png" alt="Главный экран">
+      <img src="../screenshots/home-v1.1.png" alt="Главный экран">
       <br><sub>Градиентный главный экран с перетаскиванием и кнопкой «Приложение по умолчанию»</sub>
     </td>
     <td align="center" width="50%">
-      <img src="../screenshots/video-playback.png" alt="Воспроизведение видео">
+      <img src="../screenshots/video-playback-v1.1.png" alt="Воспроизведение видео">
       <br><sub>Плавающая панель с кнопками 10с, усилением звука 0–300% и PiP</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="../screenshots/audio-player.png" alt="Аудиовизуализатор">
+      <img src="../screenshots/audio-player-v1.1.png" alt="Аудиовизуализатор">
       <br><sub>32-полосный FFT-анализатор спектра в реальном времени</sub>
     </td>
     <td align="center" width="50%">
-      <img src="../screenshots/setup-wizard.png" width="380" alt="Установщик Windows">
+      <img src="../screenshots/setup-wizard-v1.1.png" width="380" alt="Установщик Windows">
       <br><sub>Автономный <code>RustyPlayer-Setup.exe</code> с экраном выбора приложения по умолчанию</sub>
     </td>
   </tr>

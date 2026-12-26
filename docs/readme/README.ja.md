@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="../screenshots/video-playback.png" width="780" alt="動画再生中のフローティングコントロールバー">
+  <img src="../screenshots/video-playback-v1.1.png" width="780" alt="動画再生中のフローティングコントロールバー">
   <br>
   <sub>動画上に浮かぶガラス調コントロールバー — 視聴中は自動で非表示になり、鮮明なベクターアイコンを表示。</sub>
 </p>
@@ -53,21 +53,21 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="../screenshots/home.png" alt="ホーム画面">
+      <img src="../screenshots/home-v1.1.png" alt="ホーム画面">
       <br><sub>ドラッグ＆ドロップと既定のアプリ設定ボタンを備えたグラデーション画面</sub>
     </td>
     <td align="center" width="50%">
-      <img src="../screenshots/video-playback.png" alt="動画再生画面">
+      <img src="../screenshots/video-playback-v1.1.png" alt="動画再生画面">
       <br><sub>10秒スキップ・0〜300%音量ブースト・PiPボタン付きフローティングドック</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="../screenshots/audio-player.png" alt="オーディオビジュアライザー">
+      <img src="../screenshots/audio-player-v1.1.png" alt="オーディオビジュアライザー">
       <br><sub>リアルタイム 32 バンド FFT スペクトラム表示</sub>
     </td>
     <td align="center" width="50%">
-      <img src="../screenshots/setup-wizard.png" width="380" alt="Windows セットアップウィザード">
+      <img src="../screenshots/setup-wizard-v1.1.png" width="380" alt="Windows セットアップウィザード">
       <br><sub>既定アプリ確認画面付き <code>RustyPlayer-Setup.exe</code></sub>
     </td>
   </tr>
