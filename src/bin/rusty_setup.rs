@@ -384,6 +384,13 @@ fn load_setup_icon() -> egui::IconData {
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--silent" || a == "/S") {
+        #[cfg(windows)]
+        {
+            let mut kill = Command::new("taskkill.exe");
+            rust_media::tools::configure_background_cmd(&mut kill);
+            let _ = kill.args(["/F", "/IM", "rusty-player.exe"]).output();
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
         let payload = if EMBEDDED_PLAYER_EXE.len() > 1024 {
             Some(EMBEDDED_PLAYER_EXE)
         } else {

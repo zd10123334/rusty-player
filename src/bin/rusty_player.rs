@@ -32,8 +32,8 @@ const EMBEDDED_ICON_64: &[u8] = include_bytes!("../../assets/icon_64.png");
 
 const NORMAL_DEFAULT_W: f64 = 1080.0;
 const NORMAL_DEFAULT_H: f64 = 660.0;
-const PIP_WIDTH: f64 = 430.0;
-const PIP_HEIGHT: f64 = 242.0;
+const PIP_WIDTH: f64 = 320.0;
+const PIP_HEIGHT: f64 = 180.0;
 
 #[cfg(windows)]
 mod win32_native {
@@ -251,6 +251,7 @@ enum UserEvent {
     Ipc(String),
     DroppedFiles(Vec<PathBuf>),
     AutoPipFromMinimize,
+    SettlePipRect,
     UpdateAvailable(UpdateInfo),
     UpdateFinished(Result<bool, String>),
 }
@@ -352,7 +353,37 @@ fn eval_toast(webview: &wry::WebView, msg: &str) {
     }
 }
 
-fn enter_pip(window: &Window, webview: &wry::WebView, st: &mut WindowState, pip_flag: &AtomicBool) {
+fn compute_pip_physical_rect(window: &Window) -> (i32, i32, u32, u32) {
+    let mon = window
+        .current_monitor()
+        .or_else(|| window.primary_monitor());
+    let sf = mon
+        .as_ref()
+        .map(|m| m.scale_factor())
+        .unwrap_or_else(|| window.scale_factor());
+    let phys_w = (PIP_WIDTH * sf).round() as u32;
+    let phys_h = (PIP_HEIGHT * sf).round() as u32;
+
+    if let Some(m) = mon {
+        let mpos = m.position();
+        let msz = m.size();
+        let pad_x = (20.0 * sf).round() as i32;
+        let pad_y = (64.0 * sf).round() as i32;
+        let x = (mpos.x + msz.width as i32 - phys_w as i32 - pad_x).max(mpos.x + 16);
+        let y = (mpos.y + msz.height as i32 - phys_h as i32 - pad_y).max(mpos.y + 16);
+        (x, y, phys_w, phys_h)
+    } else {
+        (80, 80, phys_w, phys_h)
+    }
+}
+
+fn enter_pip(
+    window: &Window,
+    webview: &wry::WebView,
+    st: &mut WindowState,
+    pip_flag: &AtomicBool,
+    proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+) {
     if st.pip_mode {
         return;
     }
@@ -375,7 +406,7 @@ fn enter_pip(window: &Window, webview: &wry::WebView, st: &mut WindowState, pip_
     st.pip_cooldown = Some(Instant::now());
     pip_flag.store(true, Ordering::SeqCst);
 
-    // Always reset PiP to the exact compact small rectangle (430x242 logical)
+    // Always reset PiP to the exact compact small rectangle (320x180 logical)
     window.set_fullscreen(None);
     window.set_minimized(false);
     window.set_maximized(false);
@@ -389,26 +420,7 @@ fn enter_pip(window: &Window, webview: &wry::WebView, st: &mut WindowState, pip_
     window.set_inner_size(pip_logical);
     window.set_always_on_top(true);
 
-    let sf = window
-        .current_monitor()
-        .or_else(|| window.primary_monitor())
-        .map(|m| m.scale_factor())
-        .unwrap_or_else(|| window.scale_factor());
-    let phys_w = (PIP_WIDTH * sf).round() as u32;
-    let phys_h = (PIP_HEIGHT * sf).round() as u32;
-
-    let (phys_x, phys_y) = if let Some(mon) = window.current_monitor().or_else(|| window.primary_monitor()) {
-        let mpos = mon.position();
-        let msz = mon.size();
-        let pad_x = (24.0 * sf).round() as i32;
-        let pad_y = (72.0 * sf).round() as i32;
-        let x = (mpos.x + msz.width as i32 - phys_w as i32 - pad_x).max(mpos.x + 20);
-        let y = (mpos.y + msz.height as i32 - phys_h as i32 - pad_y).max(mpos.y + 20);
-        (x, y)
-    } else {
-        (80, 80)
-    };
-
+    let (phys_x, phys_y, phys_w, phys_h) = compute_pip_physical_rect(window);
     window.set_outer_position(PhysicalPosition::new(phys_x, phys_y));
 
     #[cfg(windows)]
@@ -424,6 +436,14 @@ fn enter_pip(window: &Window, webview: &wry::WebView, st: &mut WindowState, pip_
     window.set_focus();
     let _ = webview.evaluate_script("window.__rustySetPip(true);window.__rustySetFullscreen(false);");
     eval_toast(webview, "Picture-in-Picture");
+
+    // Post-animation settle: re-enforce compact PiP rect after Windows finishes any
+    // minimize/restore transition so the window never snaps back to a big size.
+    let settle_proxy = proxy.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        let _ = settle_proxy.send_event(UserEvent::SettlePipRect);
+    });
 }
 
 fn exit_pip(window: &Window, webview: &wry::WebView, st: &mut WindowState, pip_flag: &AtomicBool) {
@@ -641,30 +661,42 @@ fn main() {
                     if st.is_video_playing && !st.pip_mode && cooled_down {
                         #[cfg(windows)]
                         win32_native::restore_window(main_hwnd);
-                        enter_pip(&window, &webview, &mut st, &in_pip_flag);
+                        enter_pip(&window, &webview, &mut st, &in_pip_flag, &proxy);
                     }
                     return;
                 }
 
-                // Active guard: block Windows Aero Snap from ever expanding PiP!
+                // Active guard: block Windows Aero Snap & any restore glitch from expanding PiP!
                 if st.pip_mode {
-                    let sf = window.scale_factor();
-                    let logical = new_size.to_logical::<f64>(sf);
+                    let (phys_x, phys_y, phys_w, phys_h) = compute_pip_physical_rect(&window);
                     #[cfg(windows)]
                     let zoomed = win32_native::is_maximized(main_hwnd);
                     #[cfg(not(windows))]
                     let zoomed = window.is_maximized();
-                    if zoomed || logical.width > PIP_WIDTH + 30.0 || logical.height > PIP_HEIGHT + 30.0 {
-                        let phys_w = (PIP_WIDTH * sf).round() as u32;
-                        let phys_h = (PIP_HEIGHT * sf).round() as u32;
-                        #[cfg(windows)]
-                        {
-                            win32_native::restore_window(main_hwnd);
-                            win32_native::set_snap_maximize_allowed(main_hwnd, false);
-                        }
+                    let wrong_size = new_size.width.abs_diff(phys_w) > 6
+                        || new_size.height.abs_diff(phys_h) > 6;
+                    if zoomed || wrong_size {
+                        let (keep_x, keep_y) = if zoomed {
+                            (phys_x, phys_y)
+                        } else {
+                            window
+                                .outer_position()
+                                .map(|p| (p.x, p.y))
+                                .unwrap_or((phys_x, phys_y))
+                        };
                         window.set_maximized(false);
                         window.set_inner_size(LogicalSize::new(PIP_WIDTH, PIP_HEIGHT));
+                        #[cfg(windows)]
+                        win32_native::force_pip_rect(
+                            main_hwnd,
+                            keep_x,
+                            keep_y,
+                            phys_w as i32,
+                            phys_h as i32,
+                        );
                         sync_webview_bounds(&webview, phys_w, phys_h);
+                    } else {
+                        sync_webview_bounds(&webview, new_size.width, new_size.height);
                     }
                 } else {
                     // Always keep WebView2 bounds locked to the exact HWND client dimensions
@@ -678,7 +710,21 @@ fn main() {
                         .map(|t| t.elapsed() >= Duration::from_millis(500))
                         .unwrap_or(true);
                     if st.is_video_playing && !st.pip_mode && cooled_down {
-                        enter_pip(&window, &webview, &mut st, &in_pip_flag);
+                        enter_pip(&window, &webview, &mut st, &in_pip_flag, &proxy);
+                    }
+                }
+                UserEvent::SettlePipRect => {
+                    if st.pip_mode {
+                        let (phys_x, phys_y, phys_w, phys_h) = compute_pip_physical_rect(&window);
+                        #[cfg(windows)]
+                        win32_native::force_pip_rect(
+                            main_hwnd,
+                            phys_x,
+                            phys_y,
+                            phys_w as i32,
+                            phys_h as i32,
+                        );
+                        sync_webview_bounds(&webview, phys_w, phys_h);
                     }
                 }
                 UserEvent::DroppedFiles(paths) => {
@@ -780,7 +826,7 @@ fn main() {
                         "minimize" => {
                             // Auto-open PiP ONLY when a video is actively playing; otherwise minimize normally!
                             if st.is_video_playing && !st.pip_mode {
-                                enter_pip(&window, &webview, &mut st, &in_pip_flag);
+                                enter_pip(&window, &webview, &mut st, &in_pip_flag, &proxy);
                             } else {
                                 window.set_minimized(true);
                             }
@@ -794,7 +840,7 @@ fn main() {
                             *control_flow = ControlFlow::Exit;
                         }
                         "enter_pip" => {
-                            enter_pip(&window, &webview, &mut st, &in_pip_flag);
+                            enter_pip(&window, &webview, &mut st, &in_pip_flag, &proxy);
                         }
                         "exit_pip" => {
                             exit_pip(&window, &webview, &mut st, &in_pip_flag);
